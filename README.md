@@ -2,7 +2,7 @@
 
 **Interactive API chaos and replay bridge for AI coding agents.** Break your own localhost API on purpose (402, 401, 429, 500, timeouts, malformed JSON, flaky network), pin the failure, and let your AI agent read it, fix the code, and replay the request to prove the fix. Local-first, no telemetry, MIT.
 
-> **Status: early base.** The shared contract and the MCP server are built and tested. The Chrome extension and demo app are being built: see [docs/TASKS.md](docs/TASKS.md) to pick up a piece.
+> **Status: first draft.** Every part exists and builds: shared contract, MCP server, Chrome extension and demo app. Unit tests pass, but the extension has not been tried in a real Chrome yet. See [docs/TASKS.md](docs/TASKS.md) for what is left.
 
 ## How it works
 ```
@@ -29,7 +29,14 @@ Profiles: `402_PAYMENT_REQUIRED`, `401_UNAUTHORIZED`, `429_RATE_LIMITED`, `500_S
 ```
 Env: `CHAOSBRIDGE_PORT` (default 43110), `CHAOSBRIDGE_EXTENSION_ID` (accept only this extension).
 Today, from a clone: `npm install && npm run build`, then point the client at `node packages/mcp-server/dist/index.js`.
-Extension: build it, then `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist` (not built yet).
+Extension: `npm run build`, then `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist`. Click the toolbar icon to open the side panel.
+
+### Try it in 2 minutes
+1. `npm run build`, load the extension as above.
+2. Add the MCP server to your AI client (config above, or `node packages/mcp-server/dist/index.js`).
+3. `npm run demo`, open http://127.0.0.1:5173 (use `127.0.0.1` or `localhost`).
+4. In the side panel, set `/api/checkout` to `402_PAYMENT_REQUIRED`, click **Pay $49**: the demo crashes. Click **Pin to AI**.
+5. Ask your agent: "Read the pinned request and fix the checkout page, then replay it."
 
 ## Privacy and security
 - Only `127.0.0.1`. No cloud, no telemetry.
