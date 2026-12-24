@@ -3,7 +3,7 @@
 /** The local address the MCP server listens on. Never anything but loopback. */
 export const BRIDGE_HOST = "127.0.0.1";
 
-/** Default WebSocket port. The server can override it with the CHAOSBRIDGE_PORT env var. */
+/** Default WebSocket port. The server can override it with the TRIPWIRE_PORT env var. */
 export const DEFAULT_BRIDGE_PORT = 43110;
 
 /** Response and request bodies longer than this many characters are cut off. */

@@ -1,5 +1,5 @@
 {
-  "name": "chaosbridge-mcp-monorepo",
+  "name": "tripwire-mcp-monorepo",
   "private": true,
   "version": "0.1.0",
   "license": "MIT",
@@ -9,10 +9,10 @@
     "demo-app"
   ],
   "scripts": {
-    "build": "npm run build -w @chaosbridge/shared && npm run build -w chaosbridge-mcp && npm run build -w @chaosbridge/extension",
-    "typecheck": "npm run build -w @chaosbridge/shared && npm run typecheck -w chaosbridge-mcp && npm run typecheck -w @chaosbridge/extension && npm run typecheck -w chaosbridge-demo-app",
+    "build": "npm run build -w @tripwire/shared && npm run build -w tripwire-mcp && npm run build -w @tripwire/extension",
+    "typecheck": "npm run build -w @tripwire/shared && npm run typecheck -w tripwire-mcp && npm run typecheck -w @tripwire/extension && npm run typecheck -w tripwire-demo-app",
     "test": "vitest run",
-    "demo": "npm run dev -w chaosbridge-demo-app"
+    "demo": "npm run dev -w tripwire-demo-app"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

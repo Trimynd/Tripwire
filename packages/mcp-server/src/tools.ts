@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { CHAOS_PROFILES, MAX_PINNED_SNAPSHOTS } from "@chaosbridge/shared";
+import { CHAOS_PROFILES, MAX_PINNED_SNAPSHOTS } from "@tripwire/shared";
 import type { ExtensionBridge } from "./bridge.js";
 import { buildRegressionTest } from "./exportTest.js";
 import type { SnapshotStore } from "./store.js";
@@ -42,22 +42,24 @@ export function registerTools(server: McpServer, context: ToolContext): void {
     "inject_fault",
     {
       description:
-        "Makes every browser request whose URL matches urlPattern fail with the chosen profile. Pattern: plain text means 'URL contains it'; '*' is a wildcard.",
+        "Makes browser requests whose URL matches urlPattern fail with the chosen profile. Pattern: plain text means 'URL contains it'; '*' is a wildcard. Optional `times` limits the fault to the first N calls (then the real server answers), which is how to test retry logic such as refreshing an expired login.",
       inputSchema: {
         urlPattern: z.string().min(1),
         profile: z.enum(CHAOS_PROFILES),
         status: z.number().int().min(100).max(599).optional(),
         delayMs: z.number().int().min(0).max(60_000).optional(),
         body: z.string().optional(),
+        times: z.number().int().min(1).max(100).optional(),
       },
     },
-    async ({ urlPattern, profile, status, delayMs, body }) => {
+    async ({ urlPattern, profile, status, delayMs, body, times }) => {
       try {
         bridge.send({
           type: "SET_CHAOS_RULE",
-          payload: { id: randomUUID(), urlPattern, profile, status, delayMs, body },
+          payload: { id: randomUUID(), urlPattern, profile, status, delayMs, body, times },
         });
-        return textResult(`Fault ${profile} is now active for URLs matching "${urlPattern}".`);
+        const howOften = times === undefined ? "on every call" : `on the first ${times} call(s) only`;
+        return textResult(`Fault ${profile} is now active ${howOften} for URLs matching "${urlPattern}".`);
       } catch (error) {
         return errorResult(error);
       }

@@ -5,7 +5,7 @@ import {
   type PageRpcResult,
   type PageToContentMessage,
 } from "./messages";
-import type { ChaosRule } from "@chaosbridge/shared";
+import type { ChaosRule } from "@tripwire/shared";
 
 // Runs in the extension's isolated world on every localhost page.
 // It is the bridge between injected.ts (window.postMessage) and background.ts (chrome.runtime).
@@ -54,6 +54,8 @@ function handleWindowMessage(event: MessageEvent): void {
     void pushRulesToPage();
   } else if (message.type === "REQUEST_CAPTURED") {
     chrome.runtime.sendMessage({ type: "CONTENT_REQUEST_CAPTURED", payload: message.payload }).catch(() => undefined);
+  } else if (message.type === "PAGE_ERROR") {
+    chrome.runtime.sendMessage({ type: "CONTENT_PAGE_ERROR", payload: message.payload }).catch(() => undefined);
   } else if (message.type === "RPC_RESULT") {
     pendingRpcCalls.get(message.callId)?.(message.result);
     pendingRpcCalls.delete(message.callId);

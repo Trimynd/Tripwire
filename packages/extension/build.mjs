@@ -1,4 +1,4 @@
-// Builds the extension into dist/. Run with: npm run build -w @chaosbridge/extension
+// Builds the extension into dist/. Run with: npm run build -w @tripwire/extension
 // Two kinds of output:
 //  1. The side panel: a normal React app (index.html + assets).
 //  2. background.js, content.js, injected.js: each a single self-contained script (IIFE),
@@ -10,7 +10,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
-const outDir = path.join(projectRoot, "dist");
+// The automated test builds a second copy of the extension on another port, so it can run next to your real setup.
+const outDir = path.join(projectRoot, process.env.TRIPWIRE_OUT_DIR ?? "dist");
+const bridgePort = process.env.TRIPWIRE_PORT ?? "43110";
 
 await build({
   root: path.join(projectRoot, "src", "sidepanel"),
@@ -25,6 +27,7 @@ for (const scriptName of ["background", "content", "injected"]) {
   await build({
     configFile: false,
     logLevel: "warn",
+    define: { __TRIPWIRE_PORT__: JSON.stringify(bridgePort) },
     build: {
       outDir,
       emptyOutDir: false,
@@ -32,7 +35,7 @@ for (const scriptName of ["background", "content", "injected"]) {
       minify: false, // readable output makes debugging in chrome://extensions easier
       lib: {
         entry: path.join(projectRoot, "src", `${scriptName}.ts`),
-        name: `chaosbridge_${scriptName}`,
+        name: `tripwire_${scriptName}`,
         formats: ["iife"],
         fileName: () => `${scriptName}.js`,
       },

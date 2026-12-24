@@ -1,5 +1,5 @@
 {
-  "name": "@chaosbridge/extension",
+  "name": "@tripwire/extension",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -10,7 +10,7 @@
   },
   "dependencies": { "react": "^18.3.1", "react-dom": "^18.3.1" },
   "devDependencies": {
-    "@chaosbridge/shared": "*",
+    "@tripwire/shared": "*",
     "@tailwindcss/vite": "^4.0.0",
     "@types/chrome": "^0.0.287",
     "@types/react": "^18.3.12",

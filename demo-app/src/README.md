@@ -1,5 +1,5 @@
 # demo-app/src
-A small React checkout page that is used to try ChaosBridge; its error handling is deliberately naive so faults break it visibly.
+A small React checkout page that is used to try Tripwire; its error handling is deliberately naive so faults break it visibly.
 
 ## App.tsx
 The checkout page: loads the signed-in profile, and has a Pay button that calls `/api/checkout`.

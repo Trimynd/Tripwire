@@ -8,7 +8,7 @@ import {
   type ConsoleErrorEntry,
   type FaultDecision,
   type ReplayResult,
-} from "@chaosbridge/shared";
+} from "@tripwire/shared";
 import {
   PAGE_MESSAGE_SOURCE,
   type ContentToPageMessage,
@@ -22,6 +22,10 @@ import { bodyToText, parseHeaderText, truncateBody } from "./pageHelpers";
 // Raw data (with secrets) stays in this file's memory. Only background.ts sends data on, after redaction.
 
 const MAX_REMEMBERED_REQUESTS = 100;
+
+// The page may call the API before the extension has told us the rules. So the first requests wait
+// until the first rule list arrives, but never longer than this, so a slow extension cannot freeze the page.
+const RULES_WAIT_LIMIT_MS = 400;
 const MAX_REMEMBERED_ERRORS = 100;
 
 /** Everything needed to run a request again. */
@@ -40,6 +44,8 @@ interface CallDetails {
 }
 
 let activeRules: ChaosRule[] = [];
+let rulesReceived = false;
+let tasksWaitingForRules: Array<() => void> = [];
 const callCounter = createCallCounter();
 const rememberedRequests = new Map<string, CapturedRequest>();
 const rememberedReplayInits = new Map<string, ReplayInit>();
@@ -57,9 +63,28 @@ function postToContent(
   body:
     | { type: "READY" }
     | { type: "REQUEST_CAPTURED"; payload: CapturedRequest }
+    | { type: "PAGE_ERROR"; payload: ConsoleErrorEntry }
     | { type: "RPC_RESULT"; callId: string; result: PageRpcResult | null }
 ): void {
   window.postMessage({ source: PAGE_MESSAGE_SOURCE, direction: "from-page", ...body }, window.location.origin);
+}
+
+/** Marks the rules as known and releases every request that was waiting for them. */
+function markRulesReady(): void {
+  if (rulesReceived) return;
+  rulesReceived = true;
+  const waiting = tasksWaitingForRules;
+  tasksWaitingForRules = [];
+  for (const task of waiting) task();
+}
+
+/** Runs `task` now if the rules are known, otherwise as soon as they arrive (or the wait limit passes). */
+function runWhenRulesReady(task: () => void): void {
+  if (rulesReceived) {
+    task();
+    return;
+  }
+  tasksWaitingForRules.push(task);
 }
 
 /** Waits for `milliseconds`. Used to fake slow responses. */
@@ -114,6 +139,7 @@ function finishRecord(record: CapturedRequest, replayInit: ReplayInit): void {
 /** Called when a page error happens. Links it to every remembered request that is close in time. */
 function recordConsoleError(entry: ConsoleErrorEntry): void {
   recentErrors.push(entry);
+  postToContent({ type: "PAGE_ERROR", payload: entry }); // so the side panel can say "your app broke"
   if (recentErrors.length > MAX_REMEMBERED_ERRORS) recentErrors.shift();
   for (const record of rememberedRequests.values()) {
     if (isNearRequest(record, entry.timestamp)) record.consoleErrors.push(entry);
@@ -185,6 +211,7 @@ async function captureBodyThenFinish(record: CapturedRequest, replayInit: Replay
 
 /** The replacement for window.fetch. */
 async function chaosFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (!rulesReceived) await new Promise<void>((resolve) => runWhenRulesReady(resolve));
   const details = await describeFetchCall(input, init);
   const startedAt = Date.now();
   const { rule, decision } = chooseFault(details.url);
@@ -204,7 +231,7 @@ async function chaosFetch(input: RequestInfo | URL, init?: RequestInit): Promise
 
     if (decision.action === "abort") {
       await sleep(decision.delayMs);
-      record.networkError = "Failed to fetch (ChaosBridge simulated a network timeout)";
+      record.networkError = "Failed to fetch (Tripwire simulated a network timeout)";
       record.durationMs = Date.now() - startedAt;
       finishRecord(record, replayInit);
       throw new TypeError("Failed to fetch");
@@ -299,20 +326,24 @@ function patchedSetRequestHeader(this: XMLHttpRequest, name: string, value: stri
   Reflect.apply(originalXhrSetRequestHeader, this, [name, value]);
 }
 
-/** Replacement for XMLHttpRequest.prototype.send: fakes the response or records the real one. */
+/** Replacement for XMLHttpRequest.prototype.send: waits for the rules if needed, then sends. */
 function patchedSend(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null): void {
   const state = xhrStates.get(this);
   if (!state) {
     Reflect.apply(originalXhrSend, this, [body]);
     return;
   }
+  const xhr = this;
+  runWhenRulesReady(() => sendWithFaults(xhr, state, body));
+}
 
+/** Fakes the XHR response or records the real one. */
+function sendWithFaults(xhr: XMLHttpRequest, state: XhrState, body?: Document | XMLHttpRequestBodyInit | null): void {
   const details: CallDetails = { url: state.url, method: state.method, headers: state.headers, body: bodyToText(body) };
   const startedAt = Date.now();
   const { rule, decision } = chooseFault(details.url);
   const record = createRecord(details, startedAt, profileFor(rule, decision));
   const replayInit: ReplayInit = { method: details.method, headers: details.headers, body: details.body };
-  const xhr = this;
 
   if (decision.action === "respond") {
     setTimeout(() => {
@@ -328,7 +359,7 @@ function patchedSend(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyI
 
   if (decision.action === "abort") {
     setTimeout(() => {
-      record.networkError = "Network error (ChaosBridge simulated a timeout)";
+      record.networkError = "Network error (Tripwire simulated a timeout)";
       record.durationMs = Date.now() - startedAt;
       simulateXhrNetworkError(xhr);
       finishRecord(record, replayInit);
@@ -418,6 +449,7 @@ function handleWindowMessage(event: MessageEvent): void {
   if (message.type === "SYNC_RULES") {
     activeRules = message.payload;
     callCounter.reset(); // a changed rule list starts flaky counting again
+    markRulesReady();
   } else if (message.type === "RPC") {
     void handleRpc(message.callId, message.call);
   }
@@ -427,7 +459,7 @@ function handleWindowMessage(event: MessageEvent): void {
 
 /** Installs all the patches, once per page. */
 function install(): void {
-  const marker = "__chaosbridgeInstalled";
+  const marker = "__tripwireInstalled";
   const pageWindow = window as unknown as Record<string, unknown>;
   if (pageWindow[marker]) return;
   pageWindow[marker] = true;
@@ -455,6 +487,7 @@ function install(): void {
     });
   });
   window.addEventListener("message", handleWindowMessage);
+  setTimeout(markRulesReady, RULES_WAIT_LIMIT_MS); // never block the page forever
   postToContent({ type: "READY" });
 }
 

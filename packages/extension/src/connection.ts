@@ -1,4 +1,4 @@
-import { parseServerMessage, type ExtensionToServerMessage, type ServerToExtensionMessage } from "@chaosbridge/shared";
+import { parseServerMessage, type ExtensionToServerMessage, type ServerToExtensionMessage } from "@tripwire/shared";
 
 // A WebSocket client that reconnects by itself, because the MCP server may start later or restart.
 

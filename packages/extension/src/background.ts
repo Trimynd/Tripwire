@@ -1,23 +1,37 @@
 import {
   BRIDGE_HOST,
-  DEFAULT_BRIDGE_PORT,
   findMatchingRule,
   type ChaosRule,
   type ReplayResult,
   type ServerToExtensionMessage,
-} from "@chaosbridge/shared";
+} from "@tripwire/shared";
 import { BridgeConnection } from "./connection";
 import type { BackgroundToContentMessage, PageRpcCall, PageRpcResult, RuntimeMessage } from "./messages";
-import { redactConsoleErrors, redactNullableText, redactRequest } from "./redactor";
+import { redactConsoleErrors, redactNullableText, redactRequest, redactText } from "./redactor";
 import { removeRules, upsertRule } from "./ruleList";
-import { addFeedEntry, addPinnedId, readFeed, readRules, runExclusive, setConnected, writeRules } from "./state";
+import {
+  addFeedEntry,
+  addPageError,
+  addPinnedId,
+  clearFeed,
+  readFeed,
+  readRules,
+  removeTabFromFeed,
+  removeTabPageErrors,
+  runExclusive,
+  setConnected,
+  writeRules,
+} from "./state";
 
 // The service worker: the extension's coordinator.
 // It owns the rules, keeps the WebSocket to the MCP server, and redacts data before it leaves the browser.
 
 // Must match "matches" in manifest.json.
 const LOCAL_URL_PATTERNS = ["http://localhost/*", "http://127.0.0.1/*", "https://localhost/*", "https://127.0.0.1/*"];
-const KEEPALIVE_ALARM = "chaosbridge-keepalive";
+const KEEPALIVE_ALARM = "tripwire-keepalive";
+
+// Filled in by build.mjs (default 43110). Lets the automated test use its own port.
+declare const __TRIPWIRE_PORT__: string;
 
 interface CommandResult {
   ok: boolean;
@@ -25,7 +39,7 @@ interface CommandResult {
 }
 
 const connection = new BridgeConnection({
-  url: `ws://${BRIDGE_HOST}:${DEFAULT_BRIDGE_PORT}`,
+  url: `ws://${BRIDGE_HOST}:${__TRIPWIRE_PORT__}`,
   onOpen: () => void sendRulesToServer(),
   onMessage: (message) => void handleServerMessage(message),
   onStatusChange: (connected) => void runExclusive(() => setConnected(connected)),
@@ -69,7 +83,7 @@ async function askPage(tabId: number, call: PageRpcCall): Promise<PageRpcResult 
 /** Pin to AI: fetch the raw request from the page, redact it, send it to the MCP server. */
 async function pinRequest(requestId: string, tabId: number): Promise<CommandResult> {
   if (!connection.isOpen()) {
-    return { ok: false, error: "Not connected to the MCP server. Start your AI client with chaosbridge-mcp." };
+    return { ok: false, error: "Not connected to the MCP server. Start your AI client with tripwire-mcp." };
   }
   const answer = await askPage(tabId, { method: "GET_REQUEST", requestId });
   if (!answer || answer.method !== "GET_REQUEST" || !answer.request) {
@@ -163,6 +177,17 @@ async function handleRuntimeMessage(message: RuntimeMessage, sender: chrome.runt
     await changeRules((rules) => removeRules(rules, message.urlPattern));
     return { ok: true };
   }
+  if (message.type === "CONTENT_PAGE_ERROR") {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) return { ok: false };
+    const entry = { tabId, message: redactText(message.payload.message), timestamp: message.payload.timestamp };
+    await runExclusive(() => addPageError(entry));
+    return { ok: true };
+  }
+  if (message.type === "PANEL_CLEAR_FEED") {
+    await runExclusive(() => clearFeed());
+    return { ok: true };
+  }
   if (message.type === "PANEL_PIN_REQUEST") return pinRequest(message.requestId, message.tabId);
   return { ok: false };
 }
@@ -173,6 +198,20 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     .catch((error: unknown) => sendResponse({ ok: false, error: String(error) }));
   return true; // we answer asynchronously
 });
+
+/** Drops everything we remember about a tab's page (its requests and its errors). */
+function forgetTab(tabId: number): Promise<void> {
+  return runExclusive(async () => {
+    await removeTabFromFeed(tabId);
+    await removeTabPageErrors(tabId);
+  });
+}
+
+// A reloaded or closed tab forgets its requests, so its feed rows would be dead links. Remove them.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading") void forgetTab(tabId);
+});
+chrome.tabs.onRemoved.addListener((tabId) => void forgetTab(tabId));
 
 // Workers sleep. This alarm wakes us up and reconnects if needed.
 chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });

@@ -5,7 +5,7 @@ import {
   parseExtensionMessage,
   type ReplayResult,
   type ServerToExtensionMessage,
-} from "@chaosbridge/shared";
+} from "@tripwire/shared";
 import { log } from "./log.js";
 import type { RuleStore, SnapshotStore } from "./store.js";
 
@@ -13,7 +13,7 @@ import type { RuleStore, SnapshotStore } from "./store.js";
 export class NotConnectedError extends Error {
   constructor() {
     super(
-      "The ChaosBridge Chrome extension is not connected. Load it in Chrome (chrome://extensions -> Load unpacked), " +
+      "The Tripwire Chrome extension is not connected. Load it in Chrome (chrome://extensions -> Load unpacked), " +
         "open a localhost page, and check that the side panel says 'Connected to MCP'."
     );
   }
@@ -56,7 +56,7 @@ export class ExtensionBridge {
       const server = new WebSocketServer({ host: BRIDGE_HOST, port: this.options.port, maxPayload: 5 * 1024 * 1024 });
       server.once("error", (error: NodeJS.ErrnoException) => {
         if (error.code === "EADDRINUSE") {
-          reject(new Error(`Port ${this.options.port} is already in use. Set CHAOSBRIDGE_PORT to use another one.`));
+          reject(new Error(`Port ${this.options.port} is already in use. Set TRIPWIRE_PORT to use another one.`));
         } else {
           reject(error);
         }

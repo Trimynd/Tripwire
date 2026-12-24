@@ -14,7 +14,7 @@ Owns `packages/mcp-server`, `.github/`, root docs, npm publishing.
 **Phase 1: prove it works with real AI clients**
 - [ ] A1. Run the server in Claude Code, Cursor, VS Code, Gemini CLI and Codex CLI. Confirm all 5 tools appear and work. Write the exact working config for each into the README (a table).
 - [ ] A2. End-to-end stdio test: start `dist/index.js`, connect with the MCP SDK client, fake the extension with a WebSocket (reuse `bridge.test.ts` helpers), call all 5 tools. Runs in CI.
-- [ ] A3. Make `CHAOSBRIDGE_PORT` work end to end together with Person C's port setting (agree on one source of truth, see C2).
+- [ ] A3. Make `TRIPWIRE_PORT` work end to end together with Person C's port setting (agree on one source of truth, see C2).
 
 **Phase 2: quality**
 - [ ] A4. Check generated tests: write a test that generates a Playwright and a Vitest file for each of the 7 profiles and type-checks / runs them. Fix any that fail.
@@ -23,7 +23,7 @@ Owns `packages/mcp-server`, `.github/`, root docs, npm publishing.
 - [ ] A7. Optional: `list_active_faults` tool and a pinned-requests MCP resource.
 
 **Phase 3: release**
-- [ ] A8. npm publish pipeline for `chaosbridge-mcp`: `npm pack` dry run, check `files`, `bin`, size, `npx` smoke test on a clean machine. GitHub Action that publishes on a version tag.
+- [ ] A8. npm publish pipeline for `tripwire-mcp`: `npm pack` dry run, check `files`, `bin`, size, `npx` smoke test on a clean machine. GitHub Action that publishes on a version tag.
 - [ ] A9. `SECURITY.md`, issue and PR templates, `CHANGELOG.md`, a version policy, and an architecture diagram for the README.
 - [ ] A10. Add lint (ESLint) and formatting (Prettier) to the repo and CI. Fix what they find.
 
@@ -50,7 +50,7 @@ Owns `packages/extension/src/injected.ts`, `content.ts`, `background.ts`, `redac
 Owns `packages/extension/src/sidepanel/`, `public/manifest.json`, `build.mjs`, `demo-app/`, screenshots and store listing.
 
 **Phase 1: settings and identity**
-- [ ] C1. Fixed extension ID: add a `key` to the manifest so the ID is the same on every machine, then document it for `CHAOSBRIDGE_EXTENSION_ID`.
+- [ ] C1. Fixed extension ID: add a `key` to the manifest so the ID is the same on every machine, then document it for `TRIPWIRE_EXTENSION_ID`.
 - [ ] C2. Settings: an options page (or a section in the side panel) to change the server port, stored in `chrome.storage.local`. `connection.ts` reads it and reconnects on change. Agree the rule with A3.
 - [ ] C3. Icons (16, 32, 48, 128) and a toolbar badge that shows connected / disconnected / number of active faults.
 
@@ -77,7 +77,7 @@ Owns `packages/extension/src/sidepanel/`, `public/manifest.json`, `build.mjs`, `
 | B2 (Chrome automation) | B | A2 and C7 can use the same harness; everyone stops testing by hand |
 | Click info on captures (B3) | B | A5 |
 | Port setting (C2) | C | A3 |
-| Fixed extension ID (C1) | C | A's docs and the server's `CHAOSBRIDGE_EXTENSION_ID` |
+| Fixed extension ID (C1) | C | A's docs and the server's `TRIPWIRE_EXTENSION_ID` |
 
 ## Definition of done (every task)
 - `npm run typecheck`, `npm test` and `npm run build` pass.

@@ -1,4 +1,4 @@
-import { MAX_BODY_CHARS } from "@chaosbridge/shared";
+import { MAX_BODY_CHARS } from "@tripwire/shared";
 
 // Small pure helpers used by injected.ts. They need no browser, so they can be unit tested.
 

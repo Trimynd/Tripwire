@@ -1,4 +1,4 @@
-# ChaosBridge MCP
+# Tripwire MCP
 
 **Interactive API chaos and replay bridge for AI coding agents.** Break your own localhost API on purpose (402, 401, 429, 500, timeouts, malformed JSON, flaky network), pin the failure, and let your AI agent read it, fix the code, and replay the request to prove the fix. Local-first, no telemetry, MIT.
 
@@ -6,7 +6,7 @@
 
 ## How it works
 ```
-AI agent <--stdio MCP--> chaosbridge-mcp <--ws://127.0.0.1:43110--> Chrome extension <--> your localhost page
+AI agent <--stdio MCP--> tripwire-mcp <--ws://127.0.0.1:43110--> Chrome extension <--> your localhost page
 ```
 1. In the extension's side panel, pick a fault for an endpoint. The page's `fetch`/XHR now gets the fake failure, with no backend changes.
 2. Click **Pin to AI**. A snapshot (request, response, console errors) is redacted in the browser and sent to the server.
@@ -25,9 +25,9 @@ Profiles: `402_PAYMENT_REQUIRED`, `401_UNAUTHORIZED`, `429_RATE_LIMITED`, `500_S
 
 ## Use it (once published)
 ```json
-{ "mcpServers": { "chaosbridge": { "command": "npx", "args": ["-y", "chaosbridge-mcp"] } } }
+{ "mcpServers": { "tripwire": { "command": "npx", "args": ["-y", "tripwire-mcp"] } } }
 ```
-Env: `CHAOSBRIDGE_PORT` (default 43110), `CHAOSBRIDGE_EXTENSION_ID` (accept only this extension).
+Env: `TRIPWIRE_PORT` (default 43110), `TRIPWIRE_EXTENSION_ID` (accept only this extension).
 Today, from a clone: `npm install && npm run build`, then point the client at `node packages/mcp-server/dist/index.js`.
 Extension: `npm run build`, then `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist`. Click the toolbar icon to open the side panel.
 

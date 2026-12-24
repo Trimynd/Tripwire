@@ -1,4 +1,4 @@
-import type { ChaosRule } from "@chaosbridge/shared";
+import type { ChaosRule } from "@tripwire/shared";
 
 // Pure helpers for the list of active rules, so they can be unit tested.
 

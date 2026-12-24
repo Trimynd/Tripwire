@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 // A small checkout page. Its error handling is DELIBERATELY naive.
-// Inject a 402 on /api/checkout with ChaosBridge, click Pay, and watch it break.
+// Inject a 402 on /api/checkout with Tripwire, click Pay, and watch it break.
 // Then ask your AI agent to read the pinned failure and fix this file.
 
 interface Profile {

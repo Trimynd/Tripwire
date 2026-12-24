@@ -1,4 +1,4 @@
-import { MAX_PINNED_SNAPSHOTS, type ChaosRule, type PinnedSnapshot } from "@chaosbridge/shared";
+import { MAX_PINNED_SNAPSHOTS, type ChaosRule, type PinnedSnapshot } from "@tripwire/shared";
 
 // In-memory storage. Nothing is written to disk: restarting the server forgets everything.
 
