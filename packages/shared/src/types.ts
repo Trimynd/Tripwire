@@ -29,6 +29,15 @@ export interface ChaosRule {
    * Leave empty to fault every call. Example: times 1 on a 401 lets an app refresh its token and retry.
    */
   times?: number;
+  /**
+   * How `urlPattern` is compared with a URL.
+   * - empty: "the URL contains this text" or a "*" wildcard (what the AI agent uses).
+   * - "endpoint": exactly one endpoint, for example "/api/users/:id" (what the side panel uses).
+   *   This way a fault on "/api/users" does not also break "/api/users/42".
+   */
+  match?: "endpoint";
+  /** Only fault calls with this HTTP method. Leave empty for every method. */
+  method?: string;
 }
 
 /** An error that happened on the page (window.onerror or an unhandled promise rejection). */

@@ -3,6 +3,7 @@ import {
   type BackgroundToContentMessage,
   type PageRpcCall,
   type PageRpcResult,
+  type PageState,
   type PageToContentMessage,
 } from "./messages";
 import type { ChaosRule } from "@tripwire/shared";
@@ -16,6 +17,11 @@ const pendingRpcCalls = new Map<string, (result: PageRpcResult | null) => void>(
 /** Sends a message to injected.ts. */
 function postToPage(body: { type: "SYNC_RULES"; payload: ChaosRule[] } | { type: "RPC"; callId: string; call: PageRpcCall }): void {
   window.postMessage({ source: PAGE_MESSAGE_SOURCE, direction: "to-page", ...body }, window.location.origin);
+}
+
+/** Tells the background worker that a new page loaded, so it forgets the calls of the old page. */
+function announcePageLoad(): void {
+  chrome.runtime.sendMessage({ type: "CONTENT_PAGE_LOADED" }).catch(() => undefined);
 }
 
 /** Asks the background worker for the current rules and hands them to the page. */
@@ -62,14 +68,27 @@ function handleWindowMessage(event: MessageEvent): void {
   }
 }
 
+/** Describes the page as the user sees it now. The chaos sweep compares this with the healthy page. */
+function readPageState(): PageState {
+  return {
+    loadedAt: performance.timeOrigin,
+    ready: document.readyState === "complete",
+    text: document.body?.innerText ?? "",
+  };
+}
+
 /** Handles messages from the background worker. */
 function handleRuntimeMessage(
   message: BackgroundToContentMessage,
   _sender: chrome.runtime.MessageSender,
-  sendResponse: (response: PageRpcResult | null) => void
+  sendResponse: (response: PageRpcResult | PageState | null) => void
 ): boolean {
   if (message.type === "SYNC_RULES") {
     postToPage({ type: "SYNC_RULES", payload: message.rules });
+    return false;
+  }
+  if (message.type === "GET_PAGE_STATE") {
+    sendResponse(readPageState());
     return false;
   }
   if (message.type === "PAGE_RPC") {
@@ -79,6 +98,9 @@ function handleRuntimeMessage(
   return false;
 }
 
+// This file runs once per real page load. React-style page changes do not run it again,
+// so the panel keeps its list while you click around inside the app.
+announcePageLoad();
 window.addEventListener("message", handleWindowMessage);
 chrome.runtime.onMessage.addListener(handleRuntimeMessage);
 void pushRulesToPage(); // covers the case where the page script started before this one

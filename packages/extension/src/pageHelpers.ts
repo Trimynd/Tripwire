@@ -31,3 +31,26 @@ export function bodyToText(body: unknown): string | null {
   if (body instanceof ArrayBuffer) return `[ArrayBuffer ${body.byteLength} bytes]`;
   return "[unreadable body]";
 }
+
+/** The few facts about a finished call that we need to decide if it can be forgotten. */
+export interface RememberedCall {
+  id: string;
+  endpoint: string;
+  failed: boolean;
+}
+
+/**
+ * The page can only remember a limited number of calls. This picks the least useful one.
+ * In: the remembered calls, oldest first. Out: the id to forget (null for an empty list).
+ * First choice: the oldest successful call whose endpoint also has another call.
+ * Why: failures, and the only call of an endpoint, are what a developer wants to pin.
+ */
+export function chooseCallToForget(calls: RememberedCall[]): string | null {
+  const callsPerEndpoint = new Map<string, number>();
+  for (const call of calls) {
+    callsPerEndpoint.set(call.endpoint, (callsPerEndpoint.get(call.endpoint) ?? 0) + 1);
+  }
+  const repeatedSuccess = calls.find((call) => !call.failed && (callsPerEndpoint.get(call.endpoint) ?? 0) > 1);
+  if (repeatedSuccess) return repeatedSuccess.id;
+  return calls[0]?.id ?? null;
+}

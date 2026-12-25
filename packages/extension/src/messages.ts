@@ -1,4 +1,4 @@
-import type { CapturedRequest, ChaosRule, ConsoleErrorEntry, ReplayResult } from "@tripwire/shared";
+import type { CapturedRequest, ChaosRule, ConsoleErrorEntry, ReplayResult, SweepReport } from "@tripwire/shared";
 
 // The CONTRACT between the three parts of the extension. Person B (page side) and
 // Person C (background + UI) both code against these types, so agree before changing them.
@@ -33,16 +33,37 @@ export type PageRpcResult =
 export type RuntimeMessage =
   | { type: "CONTENT_REQUEST_CAPTURED"; payload: CapturedRequest }
   | { type: "CONTENT_PAGE_ERROR"; payload: ConsoleErrorEntry }
+  | { type: "CONTENT_PAGE_LOADED" } // a new page really loaded (not an in-app page change)
   | { type: "GET_RULES" }
   | { type: "PANEL_SET_RULE"; rule: ChaosRule }
-  | { type: "PANEL_CLEAR_RULES"; urlPattern?: string }
+  | { type: "PANEL_CLEAR_RULES"; ruleId?: string } // no ruleId = clear every rule
   | { type: "PANEL_CLEAR_FEED" }
+  | { type: "PANEL_RUN_SWEEP"; tabId: number }
   | { type: "PANEL_PIN_REQUEST"; requestId: string; tabId: number };
 
 // background.ts -> content.ts (chrome.tabs.sendMessage)
 export type BackgroundToContentMessage =
   | { type: "SYNC_RULES"; rules: ChaosRule[] }
+  | { type: "GET_PAGE_STATE" }
   | { type: "PAGE_RPC"; call: PageRpcCall };
+
+/** What content.ts answers to GET_PAGE_STATE. */
+export interface PageState {
+  /** When this page was loaded. A different number means it is a newly loaded page. */
+  loadedAt: number;
+  ready: boolean;
+  /** All visible text. */
+  text: string;
+}
+
+/** The state of the chaos sweep, shown in the side panel. */
+export interface SweepProgress {
+  running: boolean;
+  done: number;
+  total: number;
+  report: SweepReport | null;
+  error: string | null;
+}
 
 /** One row in the side panel's live feed. Already redacted, no bodies. */
 export interface FeedEntry {
@@ -65,8 +86,9 @@ export interface PageErrorEntry {
 /** Keys the background keeps in chrome.storage.session; the side panel reads them and listens for changes. */
 export const STORAGE_KEYS = {
   rules: "rules", // ChaosRule[]
-  feed: "feed", // FeedEntry[] (newest first, max 100)
+  feed: "feed", // FeedEntry[] (newest first, max 2000)
   connected: "connected", // boolean: WebSocket to the MCP server is open
   pinnedIds: "pinnedIds", // string[]
+  sweep: "sweep", // SweepProgress, or missing when no sweep ran yet
   pageErrors: "pageErrors", // PageErrorEntry[] (newest first, max 30)
 } as const;

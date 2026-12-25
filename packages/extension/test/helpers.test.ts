@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BODY_CHARS, type ChaosRule } from "@tripwire/shared";
-import { bodyToText, parseHeaderText, truncateBody } from "../src/pageHelpers";
-import { findErrorAfterCall, groupByEndpoint, withoutTab } from "../src/feedList";
-import { removeRules, upsertRule } from "../src/ruleList";
+import { bodyToText, chooseCallToForget, parseHeaderText, truncateBody } from "../src/pageHelpers";
+import { filterRows, findErrorAfterCall, groupByEndpoint, sortRows, trimFeed, withoutTab } from "../src/feedList";
+import { removeRuleById, removeRules, upsertRule } from "../src/ruleList";
 
 const rule = (id: string, urlPattern: string): ChaosRule => ({ id, urlPattern, profile: "500_SERVER_ERROR" });
 
@@ -74,5 +74,51 @@ describe("findErrorAfterCall", () => {
   it("ignores errors on other tabs or far from the call", () => {
     expect(findErrorAfterCall([{ tabId: 2, message: "x", timestamp: 10_400 }], call)).toBeNull();
     expect(findErrorAfterCall([{ tabId: 1, message: "x", timestamp: 20_000 }], call)).toBeNull();
+  });
+});
+
+describe("busy pages", () => {
+  const row = (id: string, url: string, status: number | null) => ({ id, tabId: 1, method: "GET", url, status, chaosProfile: null, startedAt: 0 });
+
+  it("puts different ids in one group and counts the failures", () => {
+    const feed = [row("3", "http://x/users/3", 200), row("2", "http://x/users/2", 500), row("1", "http://x/users/1", 200)];
+    const groups = groupByEndpoint(feed);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ path: "/users/:id", count: 3, failedCount: 1 });
+    expect(groups[0]?.latestFailure?.id).toBe("2");
+  });
+
+  it("drops old successful calls before failures", () => {
+    const feed = [row("4", "http://x/a", 200), row("3", "http://x/a", 200), row("2", "http://x/a", 200), row("1", "http://x/a", 500)];
+    expect(trimFeed(feed, 2).map((entry) => entry.id)).toEqual(["4", "1"]);
+    expect(trimFeed(feed, 9)).toHaveLength(4);
+  });
+
+  it("filters by view and text, and sorts faults first, then failures", () => {
+    const groups = groupByEndpoint([row("1", "http://x/ok", 200), row("2", "http://x/bad", 500), row("3", "http://x/faulted", 200)]);
+    const rows = groups.map((group) => ({ group, rule: group.path === "/faulted" ? rule("r", "/faulted") : null }));
+    expect(sortRows(rows).map((r) => r.group.path)).toEqual(["/faulted", "/bad", "/ok"]);
+    expect(filterRows(rows, "failed", "").map((r) => r.group.path)).toEqual(["/bad"]);
+    expect(filterRows(rows, "faults", "").map((r) => r.group.path)).toEqual(["/faulted"]);
+    expect(filterRows(rows, "all", "OK").map((r) => r.group.path)).toEqual(["/ok"]);
+  });
+
+  it("forgets the oldest repeated success first", () => {
+    const calls = [
+      { id: "failure", endpoint: "GET /a", failed: true },
+      { id: "only-one", endpoint: "GET /b", failed: false },
+      { id: "repeated", endpoint: "GET /a", failed: false },
+    ];
+    expect(chooseCallToForget(calls)).toBe("repeated");
+    expect(chooseCallToForget([])).toBeNull();
+  });
+});
+
+describe("rules with a method", () => {
+  it("keeps GET and POST faults of the same path apart", () => {
+    const get = { ...rule("1", "/api/a"), method: "GET" };
+    const post = { ...rule("2", "/api/a"), method: "POST" };
+    expect(upsertRule([get], post)).toHaveLength(2);
+    expect(removeRuleById([get, post], "1").map((r) => r.id)).toEqual(["2"]);
   });
 });

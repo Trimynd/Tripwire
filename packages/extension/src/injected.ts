@@ -2,7 +2,9 @@ import {
   CONSOLE_ERROR_WINDOW_MS,
   createCallCounter,
   decideFault,
+  endpointPath,
   findMatchingRule,
+  isFailedStatus,
   type CapturedRequest,
   type ChaosRule,
   type ConsoleErrorEntry,
@@ -15,13 +17,13 @@ import {
   type PageRpcCall,
   type PageRpcResult,
 } from "./messages";
-import { bodyToText, parseHeaderText, truncateBody } from "./pageHelpers";
+import { bodyToText, chooseCallToForget, parseHeaderText, truncateBody, type RememberedCall } from "./pageHelpers";
 
 // Runs INSIDE the web page (MAIN world), before the page's own scripts.
 // It replaces window.fetch and XMLHttpRequest so we can fake failures and record every call.
 // Raw data (with secrets) stays in this file's memory. Only background.ts sends data on, after redaction.
 
-const MAX_REMEMBERED_REQUESTS = 100;
+const MAX_REMEMBERED_REQUESTS = 300;
 
 // The page may call the API before the extension has told us the rules. So the first requests wait
 // until the first rule list arrives, but never longer than this, so a slow extension cannot freeze the page.
@@ -49,9 +51,11 @@ let tasksWaitingForRules: Array<() => void> = [];
 const callCounter = createCallCounter();
 const rememberedRequests = new Map<string, CapturedRequest>();
 const rememberedReplayInits = new Map<string, ReplayInit>();
+const rememberedCalls = new Map<string, RememberedCall>(); // small facts used to choose which call to forget
 const recentErrors: ConsoleErrorEntry[] = [];
 
 const originalFetch = window.fetch.bind(window);
+const originalResponseJson = Response.prototype.json;
 const originalXhrOpen = XMLHttpRequest.prototype.open;
 const originalXhrSend = XMLHttpRequest.prototype.send;
 const originalXhrSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -126,11 +130,17 @@ function finishRecord(record: CapturedRequest, replayInit: ReplayInit): void {
   }
   rememberedRequests.set(record.id, record);
   rememberedReplayInits.set(record.id, replayInit);
+  rememberedCalls.set(record.id, {
+    id: record.id,
+    endpoint: `${record.method} ${endpointPath(record.url)}`,
+    failed: isFailedStatus(record.status),
+  });
   if (rememberedRequests.size > MAX_REMEMBERED_REQUESTS) {
-    const oldestId = rememberedRequests.keys().next().value;
-    if (oldestId !== undefined) {
-      rememberedRequests.delete(oldestId);
-      rememberedReplayInits.delete(oldestId);
+    const idToForget = chooseCallToForget([...rememberedCalls.values()]);
+    if (idToForget !== null) {
+      rememberedRequests.delete(idToForget);
+      rememberedReplayInits.delete(idToForget);
+      rememberedCalls.delete(idToForget);
     }
   }
   postToContent({ type: "REQUEST_CAPTURED", payload: record });
@@ -148,9 +158,9 @@ function recordConsoleError(entry: ConsoleErrorEntry): void {
 
 // ---------- choosing a fault ----------
 
-/** Finds the rule for this URL and decides what to do with this particular call. */
-function chooseFault(url: string): { rule: ChaosRule | null; decision: FaultDecision } {
-  const rule = findMatchingRule(activeRules, url);
+/** Finds the rule for this URL and method and decides what to do with this particular call. */
+function chooseFault(url: string, method: string): { rule: ChaosRule | null; decision: FaultDecision } {
+  const rule = findMatchingRule(activeRules, url, method);
   if (!rule) return { rule: null, decision: { action: "passthrough" } };
   const callNumber = callCounter.next(rule.id);
   return { rule, decision: decideFault(rule, callNumber) };
@@ -214,7 +224,7 @@ async function chaosFetch(input: RequestInfo | URL, init?: RequestInit): Promise
   if (!rulesReceived) await new Promise<void>((resolve) => runWhenRulesReady(resolve));
   const details = await describeFetchCall(input, init);
   const startedAt = Date.now();
-  const { rule, decision } = chooseFault(details.url);
+  const { rule, decision } = chooseFault(details.url, details.method);
   const record = createRecord(details, startedAt, profileFor(rule, decision));
   const replayInit: ReplayInit = { method: details.method, headers: details.headers, body: details.body };
 
@@ -247,6 +257,20 @@ async function chaosFetch(input: RequestInfo | URL, init?: RequestInit): Promise
       record.durationMs = Date.now() - startedAt;
       finishRecord(record, replayInit);
     }
+    throw error;
+  }
+}
+
+/**
+ * The replacement for response.json(). It gives the same data and fails with the same message.
+ * Why: when the browser itself throws the "broken JSON" error, Chrome does not send it to the
+ * "unhandledrejection" listeners, so we would miss it. An error created by a script is sent.
+ */
+async function jsonWithVisibleError(this: Response): Promise<unknown> {
+  try {
+    return await originalResponseJson.call(this);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new SyntaxError(error.message);
     throw error;
   }
 }
@@ -341,7 +365,7 @@ function patchedSend(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyI
 function sendWithFaults(xhr: XMLHttpRequest, state: XhrState, body?: Document | XMLHttpRequestBodyInit | null): void {
   const details: CallDetails = { url: state.url, method: state.method, headers: state.headers, body: bodyToText(body) };
   const startedAt = Date.now();
-  const { rule, decision } = chooseFault(details.url);
+  const { rule, decision } = chooseFault(details.url, details.method);
   const record = createRecord(details, startedAt, profileFor(rule, decision));
   const replayInit: ReplayInit = { method: details.method, headers: details.headers, body: details.body };
 
@@ -465,6 +489,7 @@ function install(): void {
   pageWindow[marker] = true;
 
   window.fetch = chaosFetch as typeof window.fetch;
+  Response.prototype.json = jsonWithVisibleError;
   XMLHttpRequest.prototype.open = patchedOpen as unknown as typeof XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.send = patchedSend;
   XMLHttpRequest.prototype.setRequestHeader = patchedSetRequestHeader;

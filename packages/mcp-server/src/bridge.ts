@@ -2,9 +2,12 @@ import { WebSocketServer, type WebSocket } from "ws";
 import {
   BRIDGE_HOST,
   REPLAY_TIMEOUT_MS,
+  SWEEP_TIMEOUT_MS,
   parseExtensionMessage,
   type ReplayResult,
   type ServerToExtensionMessage,
+  type SweepAnswer,
+  type SweepOptions,
 } from "@tripwire/shared";
 import { log } from "./log.js";
 import type { RuleStore, SnapshotStore } from "./store.js";
@@ -42,11 +45,17 @@ interface PendingReplay {
   timer: NodeJS.Timeout;
 }
 
+interface PendingSweep {
+  resolve: (answer: SweepAnswer) => void;
+  timer: NodeJS.Timeout;
+}
+
 /** The WebSocket server the Chrome extension connects to. Only one extension connection is active. */
 export class ExtensionBridge {
   private server: WebSocketServer | null = null;
   private client: WebSocket | null = null;
   private pendingReplays = new Map<string, PendingReplay>();
+  private pendingSweeps = new Map<string, PendingSweep>();
 
   constructor(private readonly options: BridgeOptions) {}
 
@@ -77,6 +86,9 @@ export class ExtensionBridge {
       pending.resolve(this.failedReplay(correlationId, "", "Server is shutting down."));
     }
     this.pendingReplays.clear();
+    for (const correlationId of [...this.pendingSweeps.keys()]) {
+      this.finishSweep({ correlationId, report: null, error: "Server is shutting down." });
+    }
     this.client?.close();
     await new Promise<void>((done) => (this.server ? this.server.close(() => done()) : done()));
   }
@@ -108,6 +120,31 @@ export class ExtensionBridge {
       }, REPLAY_TIMEOUT_MS);
       this.pendingReplays.set(correlationId, { resolve, timer });
     });
+  }
+
+  /** Asks the extension to test the open page with many faults and waits for its report. */
+  sweep(options: SweepOptions): Promise<SweepAnswer> {
+    const correlationId = crypto.randomUUID();
+    return new Promise<SweepAnswer>((resolve, reject) => {
+      try {
+        this.send({ type: "RUN_SWEEP", payload: { ...options, correlationId } });
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      const timeoutError = `No report from the browser within ${SWEEP_TIMEOUT_MS / 1000}s.`;
+      const timer = setTimeout(() => this.finishSweep({ correlationId, report: null, error: timeoutError }), SWEEP_TIMEOUT_MS);
+      this.pendingSweeps.set(correlationId, { resolve, timer });
+    });
+  }
+
+  /** Hands a sweep answer to the tool that is waiting for it. */
+  private finishSweep(answer: SweepAnswer): void {
+    const pending = this.pendingSweeps.get(answer.correlationId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingSweeps.delete(answer.correlationId);
+    pending.resolve(answer);
   }
 
   /** Builds a REPLAY_RESULT that says "this did not work". */
@@ -149,6 +186,8 @@ export class ExtensionBridge {
       log(`pinned ${message.payload.request.method} ${message.payload.request.url}`);
     } else if (message.type === "SYNC_STATE") {
       this.options.rules.replaceAll(message.payload.rules);
+    } else if (message.type === "SWEEP_RESULT") {
+      this.finishSweep(message.payload);
     } else if (message.type === "REPLAY_RESULT") {
       const pending = this.pendingReplays.get(message.payload.correlationId);
       if (!pending) return;

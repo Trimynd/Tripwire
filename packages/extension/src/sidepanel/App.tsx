@@ -1,162 +1,94 @@
-import { CHAOS_PROFILES, findMatchingRule, type ChaosProfile, type ChaosRule } from "@tripwire/shared";
+import { findMatchingRule } from "@tripwire/shared";
 import { useState } from "react";
-import { findErrorAfterCall, groupByEndpoint, type EndpointGroup } from "../feedList";
-import type { PageErrorEntry, RuntimeMessage } from "../messages";
+import { filterRows, findErrorAfterCall, groupByEndpoint, sortRows, type PanelRow, type PanelView } from "../feedList";
+import { EndpointCard } from "./EndpointCard";
+import { SweepBox } from "./SweepBox";
+import { sendCommand } from "./sendCommand";
 import { useExtensionState } from "./useExtensionState";
 
-// The side panel. One card per API endpoint (not one row per call), a short how-to, and clear hints.
+// The side panel. A summary on top, then search and filters, then one line per API endpoint.
 
-/** Sends a command to the background worker and returns its answer. */
-function sendCommand(message: RuntimeMessage): Promise<{ ok: boolean; error?: string }> {
-  return chrome.runtime.sendMessage(message);
-}
-
-/** Colored badge with the HTTP status of the latest call. "ERR" means the call failed with no response. */
-function StatusBadge({ status }: { status: number | null }) {
-  let colors = "bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200";
-  let label = "ERR";
-  if (status !== null) {
-    label = String(status);
-    if (status < 300) colors = "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200";
-    else if (status < 500) colors = "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200";
-    else colors = "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
-  }
-  return <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${colors}`}>{label}</span>;
-}
-
-/** The three-step explanation at the top. */
-function HowToUse() {
+/** The three-step explanation. Open while the list is empty, closed once there are calls to look at. */
+function HowToUse({ startOpen }: { startOpen: boolean }) {
   return (
-    <details open className="mx-3 mb-2 rounded border border-indigo-200 bg-indigo-50 p-2 text-xs text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-100">
+    <details open={startOpen} className="mx-3 mb-2 rounded border border-indigo-200 bg-indigo-50 p-2 text-xs text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-100">
       <summary className="cursor-pointer font-semibold">How to use (3 steps)</summary>
       <ol className="mt-1 list-decimal space-y-1 pl-4">
-        <li>Use your app. Each API it calls shows up below as one card.</li>
+        <li>Use your app. Each API it calls shows up below. Click one to open it.</li>
         <li>
-          Pick a <b>fault</b> on a card (for example <i>500_SERVER_ERROR</i>), then <b>do the same action in your app again</b>. The fault only
+          Pick a <b>fault</b> (for example <i>500_SERVER_ERROR</i>), then <b>do the same action in your app again</b>. The fault only
           affects the next calls.
         </li>
         <li>
-          If the app breaks, click <b>Pin to AI</b> on that card, then tell your AI agent: "I pinned it, read it and fix the bug."
+          If the app breaks, click <b>Pin to AI</b>, then tell your AI agent: "I pinned it, read it and fix the bug."
         </li>
       </ol>
     </details>
   );
 }
 
-interface EndpointCardProps {
-  group: EndpointGroup;
-  rule: ChaosRule | null;
-  pinned: boolean;
-  appError: PageErrorEntry | null;
+interface FeedToolbarProps {
+  view: PanelView;
+  onViewChange: (view: PanelView) => void;
+  searchText: string;
+  onSearchChange: (text: string) => void;
+  counts: Record<PanelView, number>;
 }
 
-/** One API endpoint: its latest status, the fault picker, and the Pin button. */
-function EndpointCard({ group, rule, pinned, appError }: EndpointCardProps) {
-  const [pinning, setPinning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { latest } = group;
-  const faultOn = rule !== null;
-
-  /** Turns a fault on for this endpoint, or off when "No fault" is chosen. */
-  async function chooseFault(value: string, times: number | undefined): Promise<void> {
-    if (value === "") {
-      if (rule) await sendCommand({ type: "PANEL_CLEAR_RULES", urlPattern: rule.urlPattern });
-      return;
-    }
-    await sendCommand({
-      type: "PANEL_SET_RULE",
-      rule: { id: crypto.randomUUID(), urlPattern: group.path, profile: value as ChaosProfile, times },
-    });
-  }
-
-  /** Sends the latest call of this endpoint to the AI agent. */
-  async function pin(): Promise<void> {
-    setPinning(true);
-    setError(null);
-    const result = await sendCommand({ type: "PANEL_PIN_REQUEST", requestId: latest.id, tabId: latest.tabId });
-    if (!result.ok) setError(result.error ?? "Could not pin.");
-    setPinning(false);
-  }
-
-  const borderColor = faultOn ? "border-l-purple-500" : "border-l-transparent";
+/** The search box and the All / Failed / Faults buttons. Each button shows how many endpoints it has. */
+function FeedToolbar({ view, onViewChange, searchText, onSearchChange, counts }: FeedToolbarProps) {
+  const views: { id: PanelView; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "failed", label: "Failed" },
+    { id: "faults", label: "Faults on" },
+  ];
   return (
-    <li className={`border-b border-l-4 border-gray-200 px-3 py-2 dark:border-gray-700 ${borderColor}`}>
-      <div className="flex items-center gap-2">
-        <span className="w-12 text-xs font-bold text-gray-500 dark:text-gray-400">{group.method}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-sm" title={latest.url}>
-          {group.path}
-        </span>
-        {group.count > 1 && <span className="text-xs text-gray-500 dark:text-gray-400">×{group.count}</span>}
-        {latest.chaosProfile && (
-          <span className="rounded bg-purple-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">faked</span>
-        )}
-        <StatusBadge status={latest.status} />
-      </div>
-
-      <div className="mt-1.5 flex items-center gap-2">
-        <select
-          value={rule?.profile ?? ""}
-          onChange={(event) => void chooseFault(event.target.value, rule?.times)}
-          className="min-w-0 flex-1 rounded border border-gray-300 bg-white px-1 py-1 text-xs dark:border-gray-600 dark:bg-gray-800"
-          aria-label={`Fault for ${group.path}`}
-        >
-          <option value="">No fault</option>
-          {CHAOS_PROFILES.map((profile) => (
-            <option key={profile} value={profile}>
-              {profile}
-            </option>
-          ))}
-        </select>
-        {faultOn && (
-          <select
-            value={rule?.times ?? ""}
-            onChange={(event) => void chooseFault(rule!.profile, event.target.value === "" ? undefined : Number(event.target.value))}
-            className="rounded border border-gray-300 bg-white px-1 py-1 text-xs dark:border-gray-600 dark:bg-gray-800"
-            aria-label={`How often to fail ${group.path}`}
-            title="How many calls should fail before the real server answers again"
+    <div className="flex items-center gap-2 border-b border-gray-200 px-3 pb-2 dark:border-gray-700">
+      <input
+        type="search"
+        value={searchText}
+        onChange={(event) => onSearchChange(event.target.value)}
+        placeholder="Search APIs"
+        aria-label="Search APIs"
+        className="min-w-0 flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs dark:border-gray-600 dark:bg-gray-800"
+      />
+      {views.map(({ id, label }) => {
+        const selected = view === id;
+        const colors = selected ? "bg-indigo-600 text-white" : "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200";
+        return (
+          <button
+            key={id}
+            onClick={() => onViewChange(id)}
+            aria-pressed={selected}
+            className={`cursor-pointer whitespace-nowrap rounded px-2 py-1 text-xs ${colors}`}
           >
-            <option value="">Every call</option>
-            <option value="1">First call only</option>
-            <option value="2">First 2 calls</option>
-            <option value="3">First 3 calls</option>
-          </select>
-        )}
-        <button
-          onClick={() => void pin()}
-          disabled={pinning}
-          title="Sends the latest call of this endpoint to your AI agent"
-          className="rounded bg-indigo-600 px-2 py-1 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-        >
-          {pinned ? "Pinned ✓" : pinning ? "Pinning..." : "Pin to AI"}
-        </button>
-      </div>
-
-      {faultOn && !latest.chaosProfile && (
-        <p className="mt-1 text-xs text-purple-700 dark:text-purple-300">
-          Fault is ON. Now do this action in your app again to see it fail.
-        </p>
-      )}
-      {latest.chaosProfile && (
-        <p className="mt-1 text-xs text-purple-700 dark:text-purple-300">
-          This call got a fake {latest.chaosProfile} answer, so the real server was not asked.
-        </p>
-      )}
-      {latest.chaosProfile && appError && (
-        <p className="mt-1 rounded bg-amber-100 p-1.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          After this fake failure your app logged an error: <b>{appError.message}</b>
-        </p>
-      )}
-      {latest.chaosProfile && !appError && (
-        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">No app error was logged after this call.</p>
-      )}
-      {error && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
-    </li>
+            {label} {counts[id]}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
 export function App() {
-  const { rules, feed, connected, pinnedIds, pageErrors } = useExtensionState();
-  const groups = groupByEndpoint(feed);
+  const { rules, feed, connected, pinnedIds, pageErrors, sweep } = useExtensionState();
+  const [view, setView] = useState<PanelView>("all");
+  const [searchText, setSearchText] = useState("");
+
+  const rows: PanelRow[] = groupByEndpoint(feed).map((group) => ({
+    group,
+    rule: findMatchingRule(rules, group.latest.url, group.method),
+  }));
+  const [sweepTabId, setSweepTabId] = useState<number | null>(null);
+  const newestTabId = feed[0]?.tabId ?? null;
+  // Remember the tab: during a sweep the list is empty for a moment after every reload.
+  if (newestTabId !== null && newestTabId !== sweepTabId) setSweepTabId(newestTabId);
+  const visibleRows = sortRows(filterRows(rows, view, searchText));
+  const counts: Record<PanelView, number> = {
+    all: rows.length,
+    failed: filterRows(rows, "failed", "").length,
+    faults: filterRows(rows, "faults", "").length,
+  };
 
   return (
     <div className="min-h-screen bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100">
@@ -176,22 +108,26 @@ export function App() {
         </p>
       )}
 
+      {rules.length > 0 && (
+        <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded bg-purple-600 px-2 py-1.5 text-xs font-semibold text-white">
+          <span>
+            {rules.length} fault{rules.length === 1 ? "" : "s"} on. Your app is getting fake answers.
+          </span>
+          <button onClick={() => void sendCommand({ type: "PANEL_CLEAR_RULES" })} className="cursor-pointer whitespace-nowrap underline">
+            Clear faults
+          </button>
+        </div>
+      )}
+
       <div className="flex items-center justify-between px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
         <span>
-          {rules.length} fault{rules.length === 1 ? "" : "s"} on
+          {feed.length} call{feed.length === 1 ? "" : "s"} to {rows.length} API{rows.length === 1 ? "" : "s"}
         </span>
-        <span className="flex gap-3">
-          {rules.length > 0 && (
-            <button onClick={() => void sendCommand({ type: "PANEL_CLEAR_RULES" })} className="underline">
-              Clear faults
-            </button>
-          )}
-          {feed.length > 0 && (
-            <button onClick={() => void sendCommand({ type: "PANEL_CLEAR_FEED" })} className="underline">
-              Clear list
-            </button>
-          )}
-        </span>
+        {feed.length > 0 && (
+          <button onClick={() => void sendCommand({ type: "PANEL_CLEAR_FEED" })} className="cursor-pointer underline">
+            Clear list
+          </button>
+        )}
       </div>
 
       {pageErrors.length > 0 && (
@@ -200,25 +136,33 @@ export function App() {
         </p>
       )}
 
-      <HowToUse />
+      <HowToUse startOpen={rows.length === 0} />
 
-      {groups.length === 0 ? (
+      {sweepTabId !== null && <SweepBox tabId={sweepTabId} sweep={sweep} />}
+
+      {rows.length > 0 && (
+        <FeedToolbar view={view} onViewChange={setView} searchText={searchText} onSearchChange={setSearchText} counts={counts} />
+      )}
+
+      {rows.length === 0 && (
         <p className="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400">
           Nothing yet. Open your localhost app and use it. Its API calls appear here.
         </p>
-      ) : (
-        <ul>
-          {groups.map((group) => (
-            <EndpointCard
-              key={group.key}
-              group={group}
-              rule={findMatchingRule(rules, group.latest.url)}
-              pinned={pinnedIds.includes(group.latest.id)}
-              appError={findErrorAfterCall(pageErrors, group.latest)}
-            />
-          ))}
-        </ul>
       )}
+      {rows.length > 0 && visibleRows.length === 0 && (
+        <p className="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400">No API matches this filter.</p>
+      )}
+      <ul>
+        {visibleRows.map(({ group, rule }) => (
+          <EndpointCard
+            key={group.key}
+            group={group}
+            rule={rule}
+            pinned={pinnedIds.includes((group.latestFailure ?? group.latest).id)}
+            appError={findErrorAfterCall(pageErrors, group.latest)}
+          />
+        ))}
+      </ul>
     </div>
   );
 }

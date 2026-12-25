@@ -37,10 +37,10 @@ describe("findMatchingRule", () => {
   it("returns the most recently added matching rule", () => {
     const first = rule({ id: "a", urlPattern: "/api" });
     const second = rule({ id: "b", urlPattern: "/api/checkout", profile: "500_SERVER_ERROR" });
-    expect(findMatchingRule([first, second], "http://h/api/checkout")?.id).toBe("b");
+    expect(findMatchingRule([first, second], "http://h/api/checkout", "GET")?.id).toBe("b");
   });
   it("returns null when nothing matches", () => {
-    expect(findMatchingRule([rule()], "http://h/api/profile")).toBeNull();
+    expect(findMatchingRule([rule()], "http://h/api/profile", "GET")).toBeNull();
   });
 });
 
@@ -98,5 +98,19 @@ describe("createCallCounter", () => {
     expect(counter.next("b")).toBe(1);
     counter.reset();
     expect(counter.next("a")).toBe(1);
+  });
+});
+
+describe("endpoint rules (made by the side panel)", () => {
+  const listFault = rule({ urlPattern: "/api/users", match: "endpoint", method: "GET" });
+  it("faults only its own endpoint, not longer paths or other methods", () => {
+    expect(findMatchingRule([listFault], "http://h/api/users?page=2", "GET")).not.toBeNull();
+    expect(findMatchingRule([listFault], "http://h/api/users/42", "GET")).toBeNull();
+    expect(findMatchingRule([listFault], "http://h/api/users", "POST")).toBeNull();
+  });
+  it("matches every id with :id", () => {
+    const detailFault = rule({ urlPattern: "/api/users/:id", match: "endpoint" });
+    expect(findMatchingRule([detailFault], "http://h/api/users/42", "GET")).not.toBeNull();
+    expect(findMatchingRule([detailFault], "http://h/api/users/42/orders", "GET")).toBeNull();
   });
 });
