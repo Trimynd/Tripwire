@@ -76,6 +76,9 @@ export function createCallCounter(): CallCounter {
  * The rule's optional status / delayMs / body replace the profile defaults.
  */
 export function decideFault(rule: ChaosRule, callNumber: number): FaultDecision {
+  // A rule with `times` only affects the first N calls. After that the real server answers.
+  if (rule.times !== undefined && callNumber > rule.times) return PASSTHROUGH;
+
   const behavior = BUILT_IN_PROFILES[rule.profile];
 
   if (behavior.kind === "respond") {

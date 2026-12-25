@@ -1,119 +1,84 @@
-import type { ChaosRule } from "@chaosbridge/shared";
 import {
   PAGE_MESSAGE_SOURCE,
   type BackgroundToContentMessage,
-  type ContentToPageMessage,
   type PageRpcCall,
   type PageRpcResult,
   type PageToContentMessage,
-  type RuntimeMessage,
 } from "./messages";
+import type { ChaosRule } from "@tripwire/shared";
 
-// Runs in the page's tab, but in Chrome's "isolated world": it can use chrome.runtime, the page cannot.
-// Its only job is relaying messages between injected.ts (window.postMessage) and background.ts (chrome.runtime).
+// Runs in the extension's isolated world on every localhost page.
+// It is the bridge between injected.ts (window.postMessage) and background.ts (chrome.runtime).
 
-/** How long we wait for the page to answer a request from background. */
-const PAGE_RPC_TIMEOUT_MS = 9000;
+const RPC_TIMEOUT_MS = 8000;
+const pendingRpcCalls = new Map<string, (result: PageRpcResult | null) => void>();
 
-let latestRules: ChaosRule[] = [];
-/** Requests sent to the page that wait for an answer, by call id. */
-const pendingPageCalls = new Map<string, (result: PageRpcResult | null) => void>();
-
-/** Sends a message to injected.ts. In: the message. Out: nothing. */
-function postToPage(message: ContentToPageMessage): void {
-  window.postMessage(message, window.location.origin);
+/** Sends a message to injected.ts. */
+function postToPage(body: { type: "SYNC_RULES"; payload: ChaosRule[] } | { type: "RPC"; callId: string; call: PageRpcCall }): void {
+  window.postMessage({ source: PAGE_MESSAGE_SOURCE, direction: "to-page", ...body }, window.location.origin);
 }
 
-/** Sends the latest rules to injected.ts. In: nothing. Out: nothing. */
-function sendRulesToPage(): void {
-  postToPage({ source: PAGE_MESSAGE_SOURCE, direction: "to-page", type: "SYNC_RULES", payload: latestRules });
-}
-
-/**
- * Sends a message to background.ts. Errors (e.g. the extension was just reloaded) are ignored.
- * In: the message. Out: background's answer, or undefined.
- */
-async function sendToBackground(message: RuntimeMessage): Promise<unknown> {
+/** Asks the background worker for the current rules and hands them to the page. */
+async function pushRulesToPage(): Promise<void> {
   try {
-    return await chrome.runtime.sendMessage(message);
+    const rules = (await chrome.runtime.sendMessage({ type: "GET_RULES" })) as ChaosRule[] | undefined;
+    postToPage({ type: "SYNC_RULES", payload: rules ?? [] });
   } catch {
-    return undefined;
+    // The extension was reloaded or the worker is not ready. Rules arrive with the next SYNC_RULES.
   }
 }
 
-/**
- * Asks injected.ts to do something and waits for its answer.
- * In: the call. Out: the page's answer, or null if it did not answer in time.
- */
+/** Asks the page to do something and waits for its answer (null if it does not answer in time). */
 function callPage(call: PageRpcCall): Promise<PageRpcResult | null> {
   const callId = crypto.randomUUID();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      pendingPageCalls.delete(callId);
+      pendingRpcCalls.delete(callId);
       resolve(null);
-    }, PAGE_RPC_TIMEOUT_MS);
-    pendingPageCalls.set(callId, (result) => {
+    }, RPC_TIMEOUT_MS);
+    pendingRpcCalls.set(callId, (result) => {
       clearTimeout(timer);
-      pendingPageCalls.delete(callId);
       resolve(result);
     });
-    postToPage({ source: PAGE_MESSAGE_SOURCE, direction: "to-page", type: "RPC", callId, call });
+    postToPage({ type: "RPC", callId, call });
   });
 }
 
-/**
- * Handles messages from injected.ts. Only messages from this same window that carry our marker count.
- * In: the event. Out: nothing.
- */
-function onWindowMessage(event: MessageEvent): void {
-  if (event.source !== window) {
-    return;
-  }
-  const data = event.data as PageToContentMessage | undefined;
-  if (!data || data.source !== PAGE_MESSAGE_SOURCE || data.direction !== "from-page") {
-    return;
-  }
-  if (data.type === "READY") {
-    sendRulesToPage();
-  } else if (data.type === "REQUEST_CAPTURED") {
-    void sendToBackground({ type: "CONTENT_REQUEST_CAPTURED", payload: data.payload });
-  } else if (data.type === "RPC_RESULT") {
-    const resolve = pendingPageCalls.get(data.callId);
-    if (resolve) {
-      resolve(data.result);
-    }
+/** Handles messages from the page. Only messages from this window with our marker are trusted. */
+function handleWindowMessage(event: MessageEvent): void {
+  if (event.source !== window) return;
+  const message = event.data as PageToContentMessage | undefined;
+  if (!message || message.source !== PAGE_MESSAGE_SOURCE || message.direction !== "from-page") return;
+
+  if (message.type === "READY") {
+    void pushRulesToPage();
+  } else if (message.type === "REQUEST_CAPTURED") {
+    chrome.runtime.sendMessage({ type: "CONTENT_REQUEST_CAPTURED", payload: message.payload }).catch(() => undefined);
+  } else if (message.type === "PAGE_ERROR") {
+    chrome.runtime.sendMessage({ type: "CONTENT_PAGE_ERROR", payload: message.payload }).catch(() => undefined);
+  } else if (message.type === "RPC_RESULT") {
+    pendingRpcCalls.get(message.callId)?.(message.result);
+    pendingRpcCalls.delete(message.callId);
   }
 }
 
-/**
- * Handles messages from background.ts: new rules, or a request for the page.
- * Returning true tells Chrome we will answer later (asynchronously).
- */
-function onBackgroundMessage(
+/** Handles messages from the background worker. */
+function handleRuntimeMessage(
   message: BackgroundToContentMessage,
   _sender: chrome.runtime.MessageSender,
-  sendResponse: (response: unknown) => void
+  sendResponse: (response: PageRpcResult | null) => void
 ): boolean {
   if (message.type === "SYNC_RULES") {
-    latestRules = message.rules;
-    sendRulesToPage();
+    postToPage({ type: "SYNC_RULES", payload: message.rules });
     return false;
   }
   if (message.type === "PAGE_RPC") {
     void callPage(message.call).then(sendResponse);
-    return true;
+    return true; // we answer later, so keep the channel open
   }
   return false;
 }
 
-window.addEventListener("message", onWindowMessage);
-chrome.runtime.onMessage.addListener(onBackgroundMessage);
-
-// Ask background for the current rules right away. injected.ts may not be listening yet;
-// that is fine, because it says READY when it is and we send the rules again then.
-void sendToBackground({ type: "GET_RULES" }).then((rules) => {
-  if (Array.isArray(rules)) {
-    latestRules = rules as ChaosRule[];
-    sendRulesToPage();
-  }
-});
+window.addEventListener("message", handleWindowMessage);
+chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+void pushRulesToPage(); // covers the case where the page script started before this one

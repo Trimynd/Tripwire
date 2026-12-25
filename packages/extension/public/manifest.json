@@ -1,23 +1,23 @@
 {
   "manifest_version": 3,
-  "name": "ChaosBridge",
+  "name": "Tripwire",
   "version": "0.1.0",
-  "description": "Inject API faults on localhost, pin failures for your AI coding agent, and replay them. Local-only.",
+  "description": "Inject API faults on localhost, pin failures to your AI agent, and replay them. Local only.",
   "minimum_chrome_version": "116",
-  "action": { "default_title": "Open ChaosBridge" },
-  "side_panel": { "default_path": "sidepanel.html" },
-  "background": { "service_worker": "background.js" },
   "permissions": ["sidePanel", "storage", "alarms"],
-  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*", "https://localhost/*", "https://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "index.html" },
+  "action": { "default_title": "Tripwire" },
   "content_scripts": [
     {
-      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "matches": ["http://localhost/*", "http://127.0.0.1/*", "https://localhost/*", "https://127.0.0.1/*"],
       "js": ["injected.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "matches": ["http://localhost/*", "http://127.0.0.1/*", "https://localhost/*", "https://127.0.0.1/*"],
       "js": ["content.js"],
       "run_at": "document_start"
     }

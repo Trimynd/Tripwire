@@ -1,4 +1,4 @@
-# Project rules (forge-mcp)
+# Project rules (Tripwire)
 
 The owner is learning to code by reading this repo. Optimise for being understood, not for being short.
 
@@ -24,4 +24,4 @@ Update the folder README whenever a file in it is added, removed, or its functio
 NEVER run `git add`, `git commit`, `git push`, or create branches/PRs until the owner explicitly says so in that moment. Reading git state (status, log, diff) is fine.
 
 ## Project
-ChaosBridge MCP: Chrome extension + local MCP server for injecting API faults and replaying them. Spec: docs/idea.md. npm workspaces (pnpm is not installed). Local-only: everything stays on 127.0.0.1, no telemetry.
+Tripwire MCP: Chrome extension + local MCP server for injecting API faults and replaying them. Spec: docs/idea.md. npm workspaces (pnpm is not installed). Local-only: everything stays on 127.0.0.1, no telemetry.

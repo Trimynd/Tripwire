@@ -1,12 +1,12 @@
-# ChaosBridge MCP
+# Tripwire MCP
 
 **Interactive API chaos and replay bridge for AI coding agents.** Break your own localhost API on purpose (402, 401, 429, 500, timeouts, malformed JSON, flaky network), pin the failure, and let your AI agent read it, fix the code, and replay the request to prove the fix. Local-first, no telemetry, MIT.
 
-> **Status: working prototype.** The MCP server, the Chrome extension (plain TypeScript side panel) and a demo app are built and tested. See [docs/TASKS.md](docs/TASKS.md) for what is left.
+> **Status: first draft.** Every part exists and builds: shared contract, MCP server, Chrome extension and demo app. Unit tests pass, but the extension has not been tried in a real Chrome yet. See [docs/TASKS.md](docs/TASKS.md) for what is left.
 
 ## How it works
 ```
-AI agent <--stdio MCP--> chaosbridge-mcp <--ws://127.0.0.1:43110--> Chrome extension <--> your localhost page
+AI agent <--stdio MCP--> tripwire-mcp <--ws://127.0.0.1:43110--> Chrome extension <--> your localhost page
 ```
 1. In the extension's side panel, pick a fault for an endpoint. The page's `fetch`/XHR now gets the fake failure, with no backend changes.
 2. Click **Pin to AI**. A snapshot (request, response, console errors) is redacted in the browser and sent to the server.
@@ -25,16 +25,18 @@ Profiles: `402_PAYMENT_REQUIRED`, `401_UNAUTHORIZED`, `429_RATE_LIMITED`, `500_S
 
 ## Use it (once published)
 ```json
-{ "mcpServers": { "chaosbridge": { "command": "npx", "args": ["-y", "chaosbridge-mcp"] } } }
+{ "mcpServers": { "tripwire": { "command": "npx", "args": ["-y", "tripwire-mcp"] } } }
 ```
-Env: `CHAOSBRIDGE_PORT` (default 43110), `CHAOSBRIDGE_EXTENSION_ID` (accept only this extension).
+Env: `TRIPWIRE_PORT` (default 43110), `TRIPWIRE_EXTENSION_ID` (accept only this extension).
 Today, from a clone: `npm install && npm run build`, then point the client at `node packages/mcp-server/dist/index.js`.
-Extension: after `npm run build`, open `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist`. Click the toolbar icon to open the side panel.
+Extension: `npm run build`, then `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist`. Click the toolbar icon to open the side panel.
 
-## Try it in 2 minutes
-1. `npm run demo`, then open http://127.0.0.1:5173 (a shop page with deliberately naive error handling).
-2. In the side panel, set `/api/checkout` to `402_PAYMENT_REQUIRED`, click **Buy now**: the page gets stuck on "Processing...".
-3. Click **Pin to AI** on that row and ask your agent: "call get_pinned_requests and fix the checkout error handling".
+### Try it in 2 minutes
+1. `npm run build`, load the extension as above.
+2. Add the MCP server to your AI client (config above, or `node packages/mcp-server/dist/index.js`).
+3. `npm run demo`, open http://127.0.0.1:5173 (use `127.0.0.1` or `localhost`).
+4. In the side panel, set `/api/checkout` to `402_PAYMENT_REQUIRED`, click **Pay $49**: the demo crashes. Click **Pin to AI**.
+5. Ask your agent: "Read the pinned request and fix the checkout page, then replay it."
 
 ## Privacy and security
 - Only `127.0.0.1`. No cloud, no telemetry.

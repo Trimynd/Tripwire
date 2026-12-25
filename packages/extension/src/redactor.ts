@@ -1,4 +1,4 @@
-import { REDACTED, type CapturedRequest, type ConsoleErrorEntry } from "@chaosbridge/shared";
+import { REDACTED, type CapturedRequest, type ConsoleErrorEntry } from "@tripwire/shared";
 
 // Runs BEFORE any captured data leaves the browser. Everything that looks like a secret becomes "[REDACTED]".
 

@@ -1,9 +1,77 @@
 # extension/src
-Full source of the Chrome extension: the page script, content relay, background worker, WebSocket connection, side panel and helpers, plus the shared contract and secret-removal code.
+The extension's core code: the service worker, the page-side script, the message contract, storage, and the redaction and rule helpers. The side panel UI lives in the `sidepanel/` subfolder.
+
+## background.ts
+The service worker, the extension's coordinator: it keeps the rules, talks to the MCP server, and redacts data before it leaves the browser.
+Functions: 9
+- `sendRulesToServer()` → Promise<void>. Sends the current rule list to the MCP server.
+- `sendRulesToTabs(rules)` → Promise<void>. Sends the rules to every open localhost tab.
+- `changeRules(update)` → Promise<void>. Applies an update function to the rules, saves them, then tells the tabs and the server.
+- `askPage(tabId, call)` → Promise<PageRpcResult or null>. Asks the page in one tab to do something; returns null if it cannot answer.
+- `pinRequest(requestId, tabId)` → Promise<CommandResult>. Fetches a raw request from the page, redacts it, and sends it to the MCP server.
+- `handleReplay(requestId, correlationId)` → Promise<void>. Runs a pinned request again in the page and sends the result back to the server.
+- `failed(error)` → ReplayResult. Nested helper inside `handleReplay`; builds a failed replay result with the given error text.
+- `handleServerMessage(message)` → Promise<void>. Handles a command from the MCP server (set rule, clear rules, replay).
+- `handleRuntimeMessage(message, sender)` → Promise<unknown>. Handles a message from a content script or the side panel and returns the answer.
+
+## connection.ts
+A WebSocket client that connects to the MCP server and reconnects by itself if the server is not running yet or restarts.
+Functions: 7
+- `BridgeConnection.constructor(handlers)` → BridgeConnection. Stores the URL and the callbacks (open, message, status change).
+- `BridgeConnection.start()` → void. Starts the first connection attempt.
+- `BridgeConnection.ensureConnected()` → void. Reconnects now if the socket is down; called by a periodic alarm.
+- `BridgeConnection.isOpen()` → boolean. Returns true while the socket is open.
+- `BridgeConnection.send(message)` → boolean. Sends a message to the server; returns false if not connected.
+- `BridgeConnection.connect()` → void. Opens the socket and wires up its open, message and close events.
+- `BridgeConnection.scheduleReconnect()` → void. Tries again later, waiting a little longer each time (up to 15 seconds).
+
+## content.ts
+The content script that runs on localhost pages; it is the bridge between the page script (`injected.ts`) and the background worker.
+Functions: 5
+- `postToPage(body)` → void. Sends a message to `injected.ts` through `window.postMessage`.
+- `pushRulesToPage()` → Promise<void>. Asks the background for the current rules and passes them to the page.
+- `callPage(call)` → Promise<PageRpcResult or null>. Asks the page to do something and waits for its answer, or null after 8 seconds.
+- `handleWindowMessage(event)` → void. Handles messages from the page; ignores anything without our marker.
+- `handleRuntimeMessage(message, _sender, sendResponse)` → boolean. Handles messages from the background worker (rule sync, page calls).
+
+## injected.ts
+Runs inside the web page itself. It replaces `fetch` and `XMLHttpRequest` so it can fake failures and record every call. Raw data stays in this file until the background worker sends a redacted copy.
+Functions: 23
+- `postToContent(body)` → void. Sends a message to `content.ts`.
+- `sleep(milliseconds)` → Promise<void>. Waits for the given time; used to fake slow responses.
+- `createRecord(details, startedAt, chaosProfile)` → CapturedRequest. Creates an empty record for a call that is about to start.
+- `isNearRequest(record, timestamp)` → boolean. Checks if a timestamp is close enough to the request's start to count as related.
+- `finishRecord(record, replayInit)` → void. Links nearby console errors, stores the record, and sends it to `content.ts`.
+- `recordConsoleError(entry)` → void. Stores a page error and links it to nearby requests.
+- `chooseFault(url)` → object with `rule` and `decision`. Finds the rule for a URL and decides what to do with this call.
+- `profileFor(rule, decision)` → profile name or null. Returns the profile name only when a fault was really applied.
+- `describeFetchCall(input, init)` → Promise<CallDetails>. Works out the URL, method, headers and body of a `fetch` call.
+- `fillFromResponse(record, response)` → void. Copies the status and headers of a real response into the record.
+- `captureBodyThenFinish(record, replayInit, responseCopy)` → Promise<void>. Reads a copy of the response body, then saves the record.
+- `chaosFetch(input, init)` → Promise<Response>. The replacement for `window.fetch`; applies faults or passes the call through.
+- `defineXhrValue(xhr, name, value)` → void. Overrides one read-only field on an XHR instance.
+- `fireXhrEvents(xhr, eventNames)` → void. Fires the events a real XHR would fire when it finishes.
+- `simulateXhrResponse(xhr, status, headers, body)` → void. Makes an XHR look like it received a real response.
+- `simulateXhrNetworkError(xhr)` → void. Makes an XHR look like the network failed.
+- `patchedOpen(...args)` → void. Replacement for `XMLHttpRequest.open`; remembers the method and URL.
+- `patchedSetRequestHeader(name, value)` → void. Replacement for `setRequestHeader`; remembers each header.
+- `patchedSend(body)` → void. Replacement for `XMLHttpRequest.send`; fakes the response or records the real one.
+- `replayRequest(requestId)` → Promise<replay result>. Runs a remembered request again through the patched `fetch`, so current faults apply.
+- `handleRpc(callId, call)` → Promise<void>. Answers one call from the background worker (get a request, or replay it).
+- `handleWindowMessage(event)` → void. Listens for messages from `content.ts` and ignores anything that is not ours.
+- `install()` → void. Installs all the patches once per page and starts listening for errors.
 
 ## messages.ts
-Defines the message formats passed between the page script, the content script, the background worker and the side panel, plus the names of the storage keys. It has no functions, only types and constants.
+Defines the message formats passed between the page script, the content script, the background worker and the side panel, plus the names of the storage keys.
 Functions: 0
+Only types and constants; no functions.
+
+## pageHelpers.ts
+Small pure helpers used by `injected.ts`. They need no browser, so they can be unit tested.
+Functions: 3
+- `truncateBody(text)` → string. Cuts text longer than the maximum size and marks the cut with `...[truncated]`.
+- `parseHeaderText(headerText)` → object. Turns the raw header text from XHR into an object with lower-case names.
+- `bodyToText(body)` → string or null. Turns a request body into text; things that are not text become a short placeholder.
 
 ## redactor.ts
 Removes secrets (Bearer tokens, JWTs, API keys, cookies and auth headers) from captured data before it leaves the browser.
@@ -15,104 +83,20 @@ Functions: 6
 - `redactRequest(request)` → CapturedRequest. Returns a cleaned copy of a captured request; the original is not changed.
 - `redactConsoleErrors(entries)` → ConsoleErrorEntry[]. Cleans a list of console errors, used for replay results.
 
-## injected.ts
-The page script that runs inside the web page before its own scripts. It wraps fetch and XMLHttpRequest to record calls and fake failures when a rule matches, and it answers replay and pin requests.
-Functions: 25
-- `postToContent(message)` → nothing. Sends a message to content.ts.
-- `sleep(milliseconds)` → Promise. Resolves after the given number of milliseconds.
-- `errorMessage(error)` → string. Turns any thrown value into readable text.
-- `decideForUrl(url)` → { rule, decision }. Finds the matching rule for a URL and decides whether to pass the call through or fault it.
-- `startCapture(method, url, requestHeaders, requestBody)` → CapturedRequest. Makes a new capture record for a request that is just starting.
-- `finishCapture(capture)` → nothing. Stores a finished request in memory and sends its summary to content.ts.
-- `readRequestBody(request)` → string or null. Reads a fetch request body as text without using it up.
-- `readResponseBody(response)` → string or null. Reads a fetch response body as text, skipping event streams.
-- `applyFetchFault(decision, capture)` → Promise of Response. Waits, then returns a fake Response or fails like a dead network.
-- `patchedFetch(input, init)` → Promise of Response. Replacement for window.fetch that records the call and applies a fault when a rule matches.
-- `readXhrBody(xhr)` → string or null. Reads a finished XHR's body as text, or null for binary types.
-- `captureRealXhrResult(xhr, capture)` → nothing. Copies the result of a real XHR into its capture record.
-- `fakeXhrResponseValue(xhr, body)` → unknown. Gives the value xhr.response should have for a fake body.
-- `defineXhrFields(xhr, fields)` → nothing. Overrides read-only XHR fields such as status with faked values.
-- `simulateXhr(xhr, decision, capture)` → Promise. Makes a real XHR behave as if it got the faked answer and fires its events.
-- `patchedOpen(...args)` → nothing. Replacement for XHR open() that remembers the method and URL.
-- `patchedSetRequestHeader(name, value)` → nothing. Replacement for XHR setRequestHeader() that remembers the header.
-- `patchedSend(body)` → nothing. Replacement for XHR send() that applies a fault or sends for real and records the result.
-- `rememberConsoleError(entry)` → nothing. Keeps one page error, dropping the oldest when the list is full.
-- `onPageError(event)` → nothing. Handles uncaught page exceptions.
-- `onUnhandledRejection(event)` → nothing. Handles promises that failed without a catch.
-- `getRequestWithErrors(requestId)` → CapturedRequest or null. Finds a remembered request and attaches the page errors near it.
-- `replayRequest(requestId)` → Promise of replay result. Runs a remembered request again and collects the errors that follow.
-- `handleRpc(callId, call)` → Promise. Answers one request from background and posts the answer back.
-- `onWindowMessage(event)` → nothing. Handles new rules or background requests arriving from content.ts.
+## ruleList.ts
+Pure helpers for the list of active fault rules, so they can be unit tested.
+Functions: 2
+- `upsertRule(rules, newRule)` → ChaosRule[]. Adds a rule; replaces any existing rule with the same URL pattern.
+- `removeRules(rules, urlPattern)` → ChaosRule[]. Removes the rule for one URL pattern, or every rule when no pattern is given.
 
-## content.ts
-The content script that runs in the tab's isolated world. It only relays messages between the page script (window messages) and background.ts (Chrome runtime messages).
-Functions: 6
-- `postToPage(message)` → nothing. Sends a message to injected.ts.
-- `sendRulesToPage()` → nothing. Sends the latest rules to injected.ts.
-- `sendToBackground(message)` → Promise of unknown. Sends a message to background.ts and ignores errors.
-- `callPage(call)` → Promise of page result or null. Asks the page for something and waits for its answer, or gives up after a timeout.
-- `onWindowMessage(event)` → nothing. Handles messages from injected.ts (ready signal, captured requests, RPC answers).
-- `onBackgroundMessage(message, _sender, sendResponse)` → boolean. Handles new rules or page requests from background.ts.
-
-## background.ts
-The background service worker: the source of truth for rules, the live feed and pinned requests. It is the only part that sends data to the MCP server, and it redacts first.
-Functions: 15
-- `readRules()` → Promise of rules. Reads the active rules from session storage.
-- `readFeed()` → Promise of feed entries. Reads the live feed, newest first.
-- `readPinnedIds()` → Promise of string array. Reads the ids of pinned requests.
-- `runInOrder(task)` → Promise. Runs storage updates one after another so no change is lost.
-- `sendRulesToTabs(rules)` → Promise. Sends the rules to every open localhost tab.
-- `saveRules(rules)` → Promise. Saves the rules, pushes them to tabs and sends them to the MCP server.
-- `setRule(rule)` → Promise. Adds a rule, replacing any rule with the same pattern.
-- `clearRules(urlPattern?)` → Promise. Removes the rules for one pattern, or all rules.
-- `addFeedEntry(request, tabId)` → Promise. Adds a redacted request summary to the top of the feed (newest 100 kept).
-- `callPage(tabId, call)` → Promise of page result or null. Asks the page in a tab to do something through its content script.
-- `pinRequest(requestId, tabId)` → Promise of error text or null. Gets a full request from the page, redacts it and sends it to the MCP server.
-- `failedReplay(correlationId, requestId, error)` → ReplayResult. Builds a replay result that says the replay could not run.
-- `handleReplayRequest(requestId, correlationId)` → Promise. Re-runs a request in its tab and sends the redacted result back to the server.
-- `handleServerMessage(message)` → nothing. Handles a command from the MCP server (set rule, clear rules, replay).
-- `handleRuntimeMessage(message, sender, sendResponse)` → boolean. Handles messages from content scripts and the side panel.
-
-## connection.ts
-The auto-reconnecting WebSocket link from the extension to the local MCP server. It retries with growing delays and pings every 20 seconds to keep the worker awake.
-Functions: 4
-- `createConnection(handlers)` → Connection. Creates the connection object with connect() and send(); the handlers are called on open, on message and on status change.
-- `scheduleRetry()` → nothing. Plans the next connection try, waiting longer after each failure.
-- `connect()` → nothing. Opens the socket unless one is already open or opening.
-- `send(message)` → boolean. Sends one JSON message; returns false and sends nothing when not connected.
-
-## sidepanel.ts
-The side panel UI. It reads state from session storage, redraws when it changes, and sends user actions (add or remove faults, pin requests) to background.ts.
-Functions: 16
-- `getElement(id)` → HTMLElement. Finds an element by id and throws if the HTML is missing it.
-- `sendToBackground(message)` → Promise of unknown. Sends a message to background.ts and returns its answer.
-- `createElement(tag, className?, text?)` → element. Creates an element with an optional class and text.
-- `showMessage(text, isError)` → nothing. Shows a short status message at the top for a few seconds.
-- `displayPath(url)` → string. Shows only the path and query of a URL.
-- `buildProfileSelect(selected)` → HTMLSelectElement. Builds a dropdown with "No fault" plus every fault profile.
-- `buildStatusBadge(status)` → HTMLSpanElement. Builds a coloured badge for a response status (green, amber or red).
-- `makeRule(urlPattern, profile)` → ChaosRule. Makes a new rule with a fresh id.
-- `renderStatus(connected)` → nothing. Redraws the connection badge.
-- `renderRules()` → nothing. Redraws the list of active faults.
-- `pinEntry(entry, button)` → Promise. Pins one request for the AI agent and shows the result.
-- `buildFeedRow(entry)` → HTMLDivElement. Builds one row of the live feed with its fault dropdown and Pin button.
-- `renderFeed()` → nothing. Redraws the whole live feed.
-- `applyStoredValue(key, value)` → nothing. Stores one changed value and redraws whatever depends on it.
-- `setUpControls()` → nothing. Fills the fault dropdown and wires the form and the clear button.
-- `start()` → Promise. Loads the current state, draws everything and starts listening for changes.
-
-## pageHelpers.ts
-Small pure helpers used by injected.ts for cutting long bodies, converting headers and picking the errors that belong to a request. They have no browser side effects, so they are easy to test.
-Functions: 5
-- `truncateBody(text)` → string or null. Cuts a body longer than the size limit and adds a marker.
-- `headersToObject(headers)` → object. Turns a Headers object into a plain object of name to value.
-- `parseRawHeaders(rawHeaders)` → object. Turns XHR raw header text into an object with lower-case names.
-- `headersToRawText(headers)` → string. Builds "name: value" header lines, the opposite of parseRawHeaders.
-- `errorsNearRequest(errors, startedAt, durationMs)` → ConsoleErrorEntry[]. Keeps the errors that happened during a request or shortly after it.
-
-## rules.ts
-Pure helpers for changing the list of chaos rules and for turning a URL into an endpoint pattern. background.ts and the side panel both use them.
-Functions: 3
-- `upsertRule(rules, newRule)` → ChaosRule[]. Adds a rule, replacing any existing rule with the same URL pattern; the input list is not changed.
-- `removeRules(rules, urlPattern?)` → ChaosRule[]. Removes the rules for one pattern, or all rules when no pattern is given.
-- `endpointPattern(url)` → string. Returns the URL's path without host or query, e.g. "/api/checkout".
+## state.ts
+Reads and writes what the background worker remembers in `chrome.storage.session`, and makes sure changes run one at a time.
+Functions: 8
+- `runExclusive(task)` → Promise<T>. Runs a task only after every earlier task has finished, so storage updates do not overwrite each other.
+- `readKey(key, fallback)` → Promise<T>. Reads one key from session storage, or returns the fallback when it is empty.
+- `readRules()` → Promise<ChaosRule[]>. Reads the saved rule list.
+- `writeRules(rules)` → Promise<void>. Saves the rule list.
+- `readFeed()` → Promise<FeedEntry[]>. Reads the live request feed.
+- `addFeedEntry(entry)` → Promise<void>. Adds an entry to the front of the feed; the same id replaces the old entry; keeps at most 100.
+- `setConnected(connected)` → Promise<void>. Saves whether the MCP server connection is open.
+- `addPinnedId(requestId)` → Promise<void>. Remembers that a request was pinned to the AI agent.

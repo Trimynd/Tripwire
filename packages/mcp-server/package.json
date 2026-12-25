@@ -1,10 +1,10 @@
 {
-  "name": "chaosbridge-mcp",
+  "name": "tripwire-mcp",
   "version": "0.1.0",
-  "description": "Local MCP server for ChaosBridge: inject API faults, read pinned failures, replay and export regression tests.",
+  "description": "Local MCP server for Tripwire: inject API faults, read pinned failures, replay and export regression tests.",
   "license": "MIT",
   "type": "module",
-  "bin": { "chaosbridge-mcp": "dist/index.js" },
+  "bin": { "tripwire-mcp": "dist/index.js" },
   "files": ["dist"],
   "scripts": {
     "build": "tsc --noEmit && tsup",
@@ -16,7 +16,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@chaosbridge/shared": "*",
+    "@tripwire/shared": "*",
     "@types/ws": "^8.5.13",
     "tsup": "^8.3.5"
   },

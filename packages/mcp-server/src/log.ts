@@ -3,5 +3,5 @@
 
 /** Writes a log line to stderr. */
 export function log(...parts: unknown[]): void {
-  console.error("[chaosbridge]", ...parts);
+  console.error("[tripwire]", ...parts);
 }

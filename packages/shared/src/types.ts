@@ -24,6 +24,11 @@ export interface ChaosRule {
   status?: number;
   delayMs?: number;
   body?: string;
+  /**
+   * Only the first `times` matching calls get the fault; later calls go through to the real server.
+   * Leave empty to fault every call. Example: times 1 on a 401 lets an app refresh its token and retry.
+   */
+  times?: number;
 }
 
 /** An error that happened on the page (window.onerror or an unhandled promise rejection). */

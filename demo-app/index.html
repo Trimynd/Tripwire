@@ -1,69 +1,12 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Demo Shop · ChaosBridge</title>
-  <style>
-    body { font: 15px/1.5 system-ui, sans-serif; max-width: 520px; margin: 48px auto; padding: 0 16px; color: #1a1a1a; }
-    .card { border: 1px solid #e3e3e3; border-radius: 10px; padding: 20px; margin-bottom: 16px; }
-    h1 { font-size: 22px; } h2 { font-size: 16px; margin-top: 0; }
-    button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid #5b3df5; background: #5b3df5; color: #fff; cursor: pointer; }
-    button.secondary { background: #fff; color: #5b3df5; }
-    .out { margin-top: 12px; min-height: 1.5em; }
-    .note { color: #6b6b6b; font-size: 13px; }
-  </style>
-</head>
-<body>
-  <h1>Demo Shop</h1>
-  <p class="note">This page's error handling is deliberately naive. In the ChaosBridge side panel, set
-    <code>/api/checkout</code> to <code>402_PAYMENT_REQUIRED</code>, then click Buy: the page gets stuck.</p>
-
-  <div class="card">
-    <h2>Your profile <span class="note">(uses XMLHttpRequest)</span></h2>
-    <button class="secondary" id="load-profile">Load profile</button>
-    <div class="out" id="profile-out"></div>
-  </div>
-
-  <div class="card">
-    <h2>Pro plan, $49 <span class="note">(uses fetch)</span></h2>
-    <button id="buy">Buy now</button>
-    <div class="out" id="checkout-out"></div>
-  </div>
-
-  <script>
-    // Loads the profile with XMLHttpRequest. BUG on purpose: never checks the status, so an error body shows "undefined".
-    function loadProfile() {
-      const output = document.getElementById("profile-out");
-      output.textContent = "Loading...";
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", "/api/profile");
-      xhr.onload = function () {
-        const profile = JSON.parse(xhr.responseText);
-        output.textContent = profile.name + " · " + profile.plan + " plan · " + profile.credits + " credits";
-      };
-      xhr.send();
-    }
-
-    // Buys the plan with fetch. BUG on purpose: never checks response.ok,
-    // so a 402 makes data.order undefined, this throws, and the page stays on "Processing...".
-    async function checkout() {
-      const output = document.getElementById("checkout-out");
-      output.textContent = "Processing...";
-      const response = await fetch("/api/checkout", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          // A fake secret, to show that ChaosBridge redacts it before the AI agent sees it.
-          "Authorization": "Bearer sk_test_demo_1234567890abcdef",
-        },
-        body: JSON.stringify({ item: "pro-plan", quantity: 1 }),
-      });
-      const data = await response.json();
-      output.textContent = "Order confirmed: " + data.order.id;
-    }
-
-    document.getElementById("load-profile").addEventListener("click", loadProfile);
-    document.getElementById("buy").addEventListener("click", checkout);
-  </script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tripwire demo checkout</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

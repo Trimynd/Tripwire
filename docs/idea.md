@@ -1,7 +1,7 @@
-Build **ChaosBridge MCP**, an open-source, local-first **Interactive API Chaos & Replay Bridge for AI Coding Agents**.
+Build **Tripwire MCP**, an open-source, local-first **Interactive API Chaos & Replay Bridge for AI Coding Agents**.
 
 ### Core Concept
-ChaosBridge MCP connects a Chrome Extension (Manifest V3) to a local Node.js MCP Server over WebSocket (`ws://127.0.0.1:43110`). Developers use the extension on `localhost` to inject real-world API faults (`402`, `401`, `429`, `500`, timeouts, malformed JSON, flaky networks) without touching backend code, click **Pin to AI** to capture a clean, secret-redacted failure snapshot (request + response + console errors), and let their MCP-connected AI coding agent read the snapshot, fix the code, and replay the request to verify the fix automatically.
+Tripwire MCP connects a Chrome Extension (Manifest V3) to a local Node.js MCP Server over WebSocket (`ws://127.0.0.1:43110`). Developers use the extension on `localhost` to inject real-world API faults (`402`, `401`, `429`, `500`, timeouts, malformed JSON, flaky networks) without touching backend code, click **Pin to AI** to capture a clean, secret-redacted failure snapshot (request + response + console errors), and let their MCP-connected AI coding agent read the snapshot, fix the code, and replay the request to verify the fix automatically.
 
 All traffic must stay strictly on `127.0.0.1` with zero cloud dependencies, zero telemetry, and an MIT license.
 
@@ -21,8 +21,8 @@ Create the following complete repository:
      - `MALFORMED_JSON`: HTTP 200 with truncated/invalid JSON (`{"data": [1, 2,`)
      - `FLAKY_NETWORK`: Fails with HTTP 503 on the first 2 matching calls, then passes through on the 3rd call
 
-2. **`packages/mcp-server`** (publishable CLI package runnable via `npx chaosbridge-mcp`):
-   - Uses `@modelcontextprotocol/sdk` (stdio transport) and `ws` (WebSocket server on `127.0.0.1:43110`, configurable via `CHAOSBRIDGE_PORT`).
+2. **`packages/mcp-server`** (publishable CLI package runnable via `npx tripwire-mcp`):
+   - Uses `@modelcontextprotocol/sdk` (stdio transport) and `ws` (WebSocket server on `127.0.0.1:43110`, configurable via `TRIPWIRE_PORT`).
    - Maintains an in-memory store of pinned request snapshots (cap at 50, newest first) and active Chaos Rules.
    - Exposes 5 MCP tools:
      - `get_pinned_requests({ limit?: number })`: Returns the latest redacted pinned snapshots including request/response details, active chaos rule, and correlated console stack traces.
