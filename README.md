@@ -2,7 +2,7 @@
 
 **Interactive API chaos and replay bridge for AI coding agents.** Break your own localhost API on purpose (402, 401, 429, 500, timeouts, malformed JSON, flaky network), pin the failure, and let your AI agent read it, fix the code, and replay the request to prove the fix. Local-first, no telemetry, MIT.
 
-> **Status: early base.** The shared contract and the MCP server are built and tested. The Chrome extension and demo app are being built: see [docs/TASKS.md](docs/TASKS.md) to pick up a piece.
+> **Status: working prototype.** The MCP server, the Chrome extension (plain TypeScript side panel) and a demo app are built and tested. See [docs/TASKS.md](docs/TASKS.md) for what is left.
 
 ## How it works
 ```
@@ -29,7 +29,12 @@ Profiles: `402_PAYMENT_REQUIRED`, `401_UNAUTHORIZED`, `429_RATE_LIMITED`, `500_S
 ```
 Env: `CHAOSBRIDGE_PORT` (default 43110), `CHAOSBRIDGE_EXTENSION_ID` (accept only this extension).
 Today, from a clone: `npm install && npm run build`, then point the client at `node packages/mcp-server/dist/index.js`.
-Extension: build it, then `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist` (not built yet).
+Extension: after `npm run build`, open `chrome://extensions` -> Developer mode -> **Load unpacked** -> `packages/extension/dist`. Click the toolbar icon to open the side panel.
+
+## Try it in 2 minutes
+1. `npm run demo`, then open http://127.0.0.1:5173 (a shop page with deliberately naive error handling).
+2. In the side panel, set `/api/checkout` to `402_PAYMENT_REQUIRED`, click **Buy now**: the page gets stuck on "Processing...".
+3. Click **Pin to AI** on that row and ask your agent: "call get_pinned_requests and fix the checkout error handling".
 
 ## Privacy and security
 - Only `127.0.0.1`. No cloud, no telemetry.

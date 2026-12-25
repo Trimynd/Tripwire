@@ -4,6 +4,13 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "scripts": { "typecheck": "tsc --noEmit" },
-  "devDependencies": { "@chaosbridge/shared": "*", "@types/chrome": "^0.0.287" }
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node build.mjs"
+  },
+  "devDependencies": {
+    "@chaosbridge/shared": "*",
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.21.5"
+  }
 }

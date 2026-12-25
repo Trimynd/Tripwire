@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "ChaosBridge",
+  "version": "0.1.0",
+  "description": "Inject API faults on localhost, pin failures for your AI coding agent, and replay them. Local-only.",
+  "minimum_chrome_version": "116",
+  "action": { "default_title": "Open ChaosBridge" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["sidePanel", "storage", "alarms"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["injected.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -8,9 +8,10 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @chaosbridge/shared && npm run build -w chaosbridge-mcp",
+    "build": "npm run build -w @chaosbridge/shared && npm run build -w chaosbridge-mcp && npm run build -w @chaosbridge/extension",
     "typecheck": "npm run build -w @chaosbridge/shared && npm run typecheck -w chaosbridge-mcp && npm run typecheck -w @chaosbridge/extension",
-    "test": "vitest run"
+    "test": "vitest run",
+    "demo": "node demo-app/server.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
