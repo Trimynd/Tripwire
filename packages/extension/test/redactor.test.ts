@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CapturedRequest } from "@chaosbridge/shared";
+import type { CapturedRequest } from "@tripwire/shared";
 import { redactHeaders, redactRequest, redactText } from "../src/redactor";
 
 const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl";

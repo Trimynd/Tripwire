@@ -1,16 +1,18 @@
 {
-  "name": "chaosbridge-mcp-monorepo",
+  "name": "tripwire-mcp-monorepo",
   "private": true,
   "version": "0.1.0",
   "license": "MIT",
   "description": "Interactive API Chaos & Replay Bridge for AI coding agents (Chrome extension + local MCP server).",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "demo-app"
   ],
   "scripts": {
-    "build": "npm run build -w @chaosbridge/shared && npm run build -w chaosbridge-mcp",
-    "typecheck": "npm run build -w @chaosbridge/shared && npm run typecheck -w chaosbridge-mcp && npm run typecheck -w @chaosbridge/extension",
-    "test": "vitest run"
+    "build": "npm run build -w @tripwire/shared && npm run build -w tripwire-mcp && npm run build -w @tripwire/extension",
+    "typecheck": "npm run build -w @tripwire/shared && npm run typecheck -w tripwire-mcp && npm run typecheck -w @tripwire/extension && npm run typecheck -w tripwire-demo-app",
+    "test": "vitest run",
+    "demo": "npm run dev -w tripwire-demo-app"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -19,5 +21,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "vite": "^6.0.0"
   }
 }

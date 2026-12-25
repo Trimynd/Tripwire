@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { DEFAULT_BRIDGE_PORT } from "@chaosbridge/shared";
+import { DEFAULT_BRIDGE_PORT } from "@tripwire/shared";
 import { ExtensionBridge } from "./bridge.js";
 import { log } from "./log.js";
 import { RuleStore, SnapshotStore } from "./store.js";
@@ -9,9 +9,9 @@ import { registerTools } from "./tools.js";
 
 /** Starts the WebSocket bridge and the MCP stdio server, and shuts both down cleanly. */
 async function main(): Promise<void> {
-  const port = Number(process.env.CHAOSBRIDGE_PORT ?? DEFAULT_BRIDGE_PORT);
+  const port = Number(process.env.TRIPWIRE_PORT ?? DEFAULT_BRIDGE_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`CHAOSBRIDGE_PORT must be a port number, got "${process.env.CHAOSBRIDGE_PORT}".`);
+    throw new Error(`TRIPWIRE_PORT must be a port number, got "${process.env.TRIPWIRE_PORT}".`);
   }
 
   const snapshots = new SnapshotStore();
@@ -20,11 +20,11 @@ async function main(): Promise<void> {
     port,
     snapshots,
     rules,
-    allowedExtensionId: process.env.CHAOSBRIDGE_EXTENSION_ID,
+    allowedExtensionId: process.env.TRIPWIRE_EXTENSION_ID,
   });
   await bridge.start();
 
-  const server = new McpServer({ name: "chaosbridge-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "tripwire-mcp", version: "0.1.0" });
   registerTools(server, { bridge, snapshots });
   await server.connect(new StdioServerTransport());
   log("MCP server ready on stdio");

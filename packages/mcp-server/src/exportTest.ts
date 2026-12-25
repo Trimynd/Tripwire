@@ -1,4 +1,4 @@
-import { decideFault, BUILT_IN_PROFILES, type PinnedSnapshot } from "@chaosbridge/shared";
+import { decideFault, BUILT_IN_PROFILES, type PinnedSnapshot } from "@tripwire/shared";
 
 // Turns a pinned failure into a regression test the developer can paste into their project.
 
@@ -33,6 +33,10 @@ function planMock(snapshot: PinnedSnapshot): MockPlan {
       };
     }
     const decision = decideFault(activeRule, 1);
+    if (decision.action === "respond" && activeRule.times !== undefined) {
+      // Fails the first N calls, then the real backend answers (same shape as the flaky plan).
+      return { kind: "flaky", status: decision.status, body: decision.body, failures: activeRule.times };
+    }
     if (decision.action === "respond") {
       return { kind: "respond", status: decision.status, headers: decision.headers, body: decision.body };
     }

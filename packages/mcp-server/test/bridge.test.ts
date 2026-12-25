@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import type { PinnedSnapshot } from "@chaosbridge/shared";
+import type { PinnedSnapshot } from "@tripwire/shared";
 import { ExtensionBridge, isOriginAllowed, NotConnectedError } from "../src/bridge";
 import { buildRegressionTest } from "../src/exportTest";
 import { RuleStore, SnapshotStore } from "../src/store";

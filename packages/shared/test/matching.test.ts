@@ -5,7 +5,7 @@ import {
   findMatchingRule,
   urlMatchesPattern,
   type ChaosRule,
-} from "@chaosbridge/shared";
+} from "@tripwire/shared";
 
 const rule = (overrides: Partial<ChaosRule> = {}): ChaosRule => ({
   id: "r1",
@@ -76,6 +76,17 @@ describe("decideFault", () => {
     expect(decideFault(flaky, 2)).toMatchObject({ action: "respond", status: 503 });
     expect(decideFault(flaky, 3)).toEqual({ action: "passthrough" });
     expect(decideFault(flaky, 4)).toEqual({ action: "passthrough" });
+  });
+});
+
+describe("decideFault with times", () => {
+  it("faults only the first N calls, then passes through", () => {
+    const once = rule({ profile: "401_UNAUTHORIZED", times: 1 });
+    expect(decideFault(once, 1)).toMatchObject({ action: "respond", status: 401 });
+    expect(decideFault(once, 2)).toEqual({ action: "passthrough" });
+  });
+  it("faults every call when times is not set", () => {
+    expect(decideFault(rule({ profile: "401_UNAUTHORIZED" }), 50)).toMatchObject({ action: "respond", status: 401 });
   });
 });
 
