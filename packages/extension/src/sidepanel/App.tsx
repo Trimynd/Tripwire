@@ -1,22 +1,24 @@
 import { findMatchingRule } from "@tripwire/shared";
 import { useEffect, useState } from "react";
-import { findErrorAfterCall, groupByEndpoint } from "../feedList";
+import { buildEndpointTree, findErrorAfterCall, groupByEndpoint } from "../feedList";
 import type { RuntimeMessage, ThemePreference } from "../messages";
-import { ActiveFaultsTab } from "./components/ActiveFaultsTab";
 import { AgentsBar } from "./components/AgentsBar";
 import { AgentsTab } from "./components/AgentsTab";
 import { EmptyState } from "./components/EmptyState";
 import { EndpointCard } from "./components/EndpointCard";
+import { EndpointResultRow } from "./components/EndpointResult";
+import { EndpointTree } from "./components/EndpointTree";
 import { FilterBar } from "./components/FilterBar";
 import { SettingsPopover } from "./components/SettingsPopover";
+import { SimulationsBar } from "./components/SimulationsBar";
 import { StatusBanners } from "./components/StatusBanners";
 import { TopBar } from "./components/TopBar";
 import { filterEndpointGroups, type FeedFilterMode } from "./filterHelpers";
 import { useExtensionState } from "./useExtensionState";
 
-// The side panel shell: header, live connected agents bar, banners, Endpoints / Faults / Agents tabs, and settings.
+// The side panel shell: header, latest AI activity, banners, Endpoints / Agents tabs, and settings.
 
-type ActiveTab = "endpoints" | "faults" | "agents";
+type ActiveTab = "endpoints" | "agents";
 
 /** Sends a command to the background worker and returns its answer. */
 function sendCommand(message: RuntimeMessage): Promise<{ ok: boolean; error?: string }> {
@@ -59,8 +61,8 @@ function QuickHelpPanel({ onClose }: { onClose: () => void }) {
       </div>
       <ol className="mt-1.5 list-decimal space-y-1 pl-4">
         <li>Use your localhost app — every API endpoint appears under <strong>Endpoints</strong>.</li>
-        <li>Pick a fault (or add a wildcard rule under <strong>Faults</strong>), then repeat the action in your app.</li>
-        <li>Choose <strong>All agents</strong> or a specific agent, click <strong>Pin to AI</strong>, and run <code className="font-mono">/tripwire</code> in Antigravity or Claude Code.</li>
+        <li>To test a bad response, click <strong>Configure</strong>, pick one, then repeat the action in your app. Every result is listed under its endpoint.</li>
+        <li>Click <strong>Flag</strong> on the result that went wrong to send it to an AI, and follow the work under <strong>Agents</strong>.</li>
       </ol>
     </section>
   );
@@ -77,7 +79,8 @@ export function App() {
     aiActivity,
     bridgeStatus,
     sharedNotes,
-    pinAcks,
+    pins,
+    pausedAgents,
     port,
     theme,
     activeTabId,
@@ -87,12 +90,12 @@ export function App() {
   useThemeClass(theme);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("endpoints");
+  const [openPinId, setOpenPinId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [filterMode, setFilterMode] = useState<FeedFilterMode>("all");
   const [onlyActiveTab, setOnlyActiveTab] = useState(true);
-  const [targetAgent, setTargetAgent] = useState<string | null>(null);
 
   const allGroups = groupByEndpoint(feed);
   const visibleGroups = filterEndpointGroups(allGroups, rules, pageErrors, {
@@ -133,13 +136,16 @@ export function App() {
 
       {helpOpen && <QuickHelpPanel onClose={() => setHelpOpen(false)} />}
 
-      <AgentsBar
-        connected={connected}
-        bridgeStatus={bridgeStatus}
-        targetAgent={targetAgent}
-        onSelectTarget={setTargetAgent}
-        onOpenAgentsTab={() => setActiveTab("agents")}
-      />
+      {!settingsOpen && (
+        <AgentsBar
+          connected={connected}
+          bridgeStatus={bridgeStatus}
+          onOpenAgentsTab={() => {
+            setOpenPinId(null);
+            setActiveTab("agents");
+          }}
+        />
+      )}
 
       <StatusBanners
         connected={connected}
@@ -155,7 +161,7 @@ export function App() {
 
       <nav
         aria-label="Tripwire views"
-        className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-white p-1.5 dark:border-slate-800 dark:bg-[#0B0F19]"
+        className="grid grid-cols-2 gap-1 border-b border-slate-200 bg-white p-1.5 dark:border-slate-800 dark:bg-[#0B0F19]"
       >
         <button
           type="button"
@@ -170,28 +176,6 @@ export function App() {
           <span>Endpoints</span>
           <span className="tabular-nums rounded-full bg-black/10 px-1.5 text-[10px] dark:bg-white/15">
             {visibleGroups.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("faults")}
-          aria-pressed={activeTab === "faults"}
-          className={`flex cursor-pointer items-center justify-center gap-1 rounded-md py-1.5 text-[11px] font-semibold transition-colors ${
-            activeTab === "faults"
-              ? "bg-violet-600 text-white shadow-xs"
-              : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/80"
-          }`}
-        >
-          <span>Faults</span>
-          <span
-            className={`tabular-nums rounded-full px-1.5 text-[10px] ${
-              rules.length > 0 && activeTab !== "faults"
-                ? "bg-violet-500/20 text-violet-700 dark:text-violet-300"
-                : "bg-black/10 dark:bg-white/15"
-            }`}
-          >
-            {rules.length}
           </span>
         </button>
 
@@ -231,6 +215,8 @@ export function App() {
             onClearFeed={() => void sendCommand({ type: "PANEL_CLEAR_FEED" })}
           />
 
+          <SimulationsBar rules={rules} sendCommand={sendCommand} />
+
           {visibleGroups.length === 0 ? (
             <EmptyState
               hasFilters={hasActiveFilters}
@@ -241,25 +227,37 @@ export function App() {
               }}
             />
           ) : (
-            <ul>
-              {visibleGroups.map((group) => (
+            <div className="px-2 py-2">
+              <EndpointTree
+                folders={buildEndpointTree(visibleGroups)}
+                renderEndpoint={(group) => (
                 <EndpointCard
                   key={group.key}
                   group={group}
                   rule={findMatchingRule(rules, group.latest.url)}
-                  pinned={pinnedIds.includes(group.latest.id)}
-                  pinAck={pinAcks[group.latest.id] ?? null}
-                  targetAgent={targetAgent}
-                  appError={findErrorAfterCall(pageErrors, group.latest)}
                   sendCommand={sendCommand}
-                />
-              ))}
-            </ul>
+                >
+                  {group.results.map((result) => (
+                    <EndpointResultRow
+                      key={result.key}
+                      result={result}
+                      pinnedIds={pinnedIds}
+                      tasks={bridgeStatus?.tasks ?? []}
+                      appError={findErrorAfterCall(pageErrors, result.latest)}
+                      onOpenLog={(requestId) => {
+                        setOpenPinId(requestId);
+                        setActiveTab("agents");
+                      }}
+                      sendCommand={sendCommand}
+                    />
+                  ))}
+                </EndpointCard>
+                )}
+              />
+            </div>
           )}
         </>
       )}
-
-      {activeTab === "faults" && <ActiveFaultsTab rules={rules} sendCommand={sendCommand} />}
 
       {activeTab === "agents" && (
         <AgentsTab
@@ -267,8 +265,9 @@ export function App() {
           bridgeStatus={bridgeStatus}
           sharedNotes={sharedNotes}
           aiActivity={aiActivity}
-          targetAgent={targetAgent}
-          onSelectTarget={setTargetAgent}
+          pins={pins}
+          openPinId={openPinId}
+          pausedAgents={pausedAgents}
           sendCommand={sendCommand}
         />
       )}

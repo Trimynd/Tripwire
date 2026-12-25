@@ -52,7 +52,7 @@ export function EmptyState({ hasFilters, onResetFilters }: EmptyStateProps) {
             <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
               3
             </span>
-            <span>Click <strong className="font-semibold text-slate-800 dark:text-slate-100">Pin to AI</strong> and tell Antigravity or Claude Code to read, fix, and replay it.</span>
+            <span>Click <strong className="font-semibold text-slate-800 dark:text-slate-100">Flag</strong> and tell Antigravity or Claude Code to read, fix, and replay it.</span>
           </li>
         </ol>
       </div>

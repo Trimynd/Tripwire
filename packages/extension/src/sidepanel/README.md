@@ -1,8 +1,8 @@
 # extension/src/sidepanel
-The Chrome side panel UI: a precision DevTools-style React app with Endpoints, Active Faults and AI Activity views, filtering, per-tab scope, custom fault overrides, runtime port settings, and theme support. UI components live in `components/`; `index.html` and `styles.css` are not listed below.
+The Chrome side panel UI: a precision DevTools-style React app with an Endpoints view and an Agents view, filtering, per-tab scope, simulations, custom response overrides, runtime port settings, and theme support. UI components live in `components/`; `index.html` and `styles.css` are not listed below.
 
 ## App.tsx
-Root side panel shell: header, settings and quick-help drawers, contextual status banners, Endpoints / Active Faults / AI Activity tabs, and list wiring.
+Root side panel shell: header, settings and quick-help drawers, a live agents bar (hidden while settings are open), contextual status banners, the Endpoints / Agents tabs, the endpoint tree with the simulations bar (each endpoint card holds its tested result rows), the `openPinId` state that opens one flag's log, and list wiring.
 Functions: 5
 - `sendCommand(message)` → Promise<{ ok, error }>. Sends a command to the background worker and returns its answer.
 - `useThemeClass(theme)` → void. Syncs the root `.dark` class with the saved theme preference (`system`, `dark`, or `light`).
@@ -11,11 +11,14 @@ Functions: 5
 - `App()` → JSX. Root React component rendering the entire side panel.
 
 ## filterHelpers.ts
-Pure filtering, localhost detection, and AI prompt helpers for the side panel (unit tested without Chrome).
-Functions: 3
+Pure filtering, localhost detection, flag-progress wording, and AI prompt helpers for the side panel (unit tested without Chrome).
+Functions: 6
 - `isLocalhostUrl(url)` → boolean. True when `url` is `http(s)` on `localhost` or `127.0.0.1`.
-- `filterEndpointGroups(groups, rules, pageErrors, criteria)` → EndpointGroup[]. Filters endpoints by active tab, search text, and status mode (`all`, `faulted`, `errors`).
-- `buildAiPrompt(method, path)` → string. Builds a copy-ready prompt for Antigravity or Claude Code referencing the pinned endpoint.
+- `isErrorResult(result, pageErrors)` → boolean. True when a tested result is a problem: the app threw an error right after it, or it is a real (not simulated) failure. A simulated error does not count.
+- `filterEndpointGroups(groups, rules, pageErrors, criteria)` → EndpointGroup[]. Filters endpoints by active tab, search text, and status mode (`all`, `faulted`, `errors`), and keeps only the matching results inside each endpoint.
+- `describeTask(task)` → string. Says in a few words how far an AI is with a flag (queued, assigned, working, done, or did not finish).
+- `describeSteps(steps)` → string. Same kind of wording, worked out from a flag's log; used when the server has forgotten the task.
+- `buildAiPrompt(method, url)` → string. Builds a copy-ready prompt that names the method and path of a flagged request. A full URL is cut down to its path.
 
 ## main.tsx
 Starts the React app and mounts it into the page's `root` element.
@@ -31,10 +34,10 @@ Functions: 4
 - `defaultBodyForProfile(profile)` → string. Returns the profile's built-in response body text (empty string for timeouts).
 
 ## useExtensionState.ts
-React hook subscribing to `chrome.storage.session` (including the AI activity log), `chrome.storage.local` (port and theme), and the active browser tab.
+React hook subscribing to `chrome.storage.session` (the AI activity log, flags, bridge status, shared notes, and more), `chrome.storage.local` (port, theme, and AIs switched off), and the active browser tab.
 Functions: 9
-- `toSessionState(values)` → Partial<ExtensionState>. Turns raw session storage values into rules, feed, connection, pins, page errors, and AI activity.
-- `toLocalPrefs(values)` → { port, theme }. Reads saved bridge port and color theme with safe defaults.
+- `toSessionState(values)` → Partial<ExtensionState>. Turns raw session storage values into rules, feed, connection, flags, page errors, AI activity, bridge status, and shared notes.
+- `toLocalPrefs(values)` → { port, theme, pausedAgents }. Reads the saved bridge port, color theme, and switched-off AI names, with safe defaults.
 - `useExtensionState()` → ExtensionState. React hook returning live extension state and active tab details.
 - `useExtensionState.refreshSession()` → void. Nested helper: reads session storage.
 - `useExtensionState.refreshLocal()` → void. Nested helper: reads local preferences.

@@ -33,12 +33,14 @@ export type PageRpcResult =
 export type RuntimeMessage =
   | { type: "CONTENT_REQUEST_CAPTURED"; payload: CapturedRequest }
   | { type: "CONTENT_PAGE_ERROR"; payload: ConsoleErrorEntry }
+  | { type: "CONTENT_PAGE_STARTED" } // a new page loaded in this tab
   | { type: "GET_RULES" }
   | { type: "PANEL_SET_RULE"; rule: ChaosRule }
   | { type: "PANEL_CLEAR_RULES"; urlPattern?: string }
   | { type: "PANEL_CLEAR_FEED" }
   | { type: "PANEL_CLEAR_ACTIVITY" }
-  | { type: "PANEL_PIN_REQUEST"; requestId: string; tabId: number; targetAgent?: string | null }
+  | { type: "PANEL_PIN_REQUEST"; requestId: string; tabId: number }
+  | { type: "PANEL_SET_ACCEPTS_TASKS"; agentName: string; acceptsTasks: boolean }
   | { type: "PANEL_POST_NOTE"; to: string | null; topic: string; message: string }
   | { type: "PANEL_CLEAR_NOTES" }
   | { type: "PANEL_SET_PORT"; port: number }
@@ -67,11 +69,15 @@ export interface PageErrorEntry {
   timestamp: number;
 }
 
-/** Server confirmation saved when a pinned request is stored on the bridge. */
-export interface PinAckInfo {
-  targetAgent: string | null;
-  deliveredTo: string[];
-  ackedAt: number;
+/** What the side panel remembers about a pin, so its log survives a page refresh (which empties the feed). */
+export interface PinSummary {
+  requestId: string;
+  method: string;
+  url: string;
+  status: number | null;
+  /** True when Tripwire made up the response, so the status is not a real failure. */
+  simulated: boolean;
+  pinnedAt: number;
 }
 
 /** Keys the background keeps in chrome.storage.session; the side panel reads them and listens for changes. */
@@ -84,13 +90,14 @@ export const STORAGE_KEYS = {
   aiActivity: "aiActivity", // AiActivity[] (newest first, max 100)
   bridgeStatus: "bridgeStatus", // BridgeStatus | null
   sharedNotes: "sharedNotes", // SharedNote[] (newest first, max 50)
-  pinAcks: "pinAcks", // Record<string, PinAckInfo>
+  pins: "pins", // PinSummary[] (newest first, max 20)
 } as const;
 
 /** Keys stored in chrome.storage.local so user preferences survive browser restarts. */
 export const LOCAL_STORAGE_KEYS = {
   port: "tripwirePort", // number: WebSocket port of the local MCP server
   theme: "tripwireTheme", // "system" | "dark" | "light"
+  pausedAgents: "tripwirePausedAgents", // string[]: names of AIs that must not get tasks
 } as const;
 
 /** Supported color themes in the side panel UI. */

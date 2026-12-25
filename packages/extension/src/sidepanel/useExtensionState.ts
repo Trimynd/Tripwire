@@ -11,7 +11,7 @@ import {
   STORAGE_KEYS,
   type FeedEntry,
   type PageErrorEntry,
-  type PinAckInfo,
+  type PinSummary,
   type ThemePreference,
 } from "../messages";
 import { isLocalhostUrl } from "./filterHelpers";
@@ -27,7 +27,8 @@ export interface ExtensionState {
   aiActivity: AiActivity[];
   bridgeStatus: BridgeStatus | null;
   sharedNotes: SharedNote[];
-  pinAcks: Record<string, PinAckInfo>;
+  pins: PinSummary[];
+  pausedAgents: string[];
   port: number;
   theme: ThemePreference;
   activeTabId: number | null;
@@ -43,7 +44,8 @@ const EMPTY_STATE: ExtensionState = {
   aiActivity: [],
   bridgeStatus: null,
   sharedNotes: [],
-  pinAcks: {},
+  pins: [],
+  pausedAgents: [],
   port: DEFAULT_BRIDGE_PORT,
   theme: "system",
   activeTabId: null,
@@ -55,7 +57,7 @@ function toSessionState(
   values: Record<string, unknown>
 ): Pick<
   ExtensionState,
-  "rules" | "feed" | "connected" | "pinnedIds" | "pageErrors" | "aiActivity" | "bridgeStatus" | "sharedNotes" | "pinAcks"
+  "rules" | "feed" | "connected" | "pinnedIds" | "pageErrors" | "aiActivity" | "bridgeStatus" | "sharedNotes" | "pins"
 > {
   return {
     rules: (values[STORAGE_KEYS.rules] as ChaosRule[] | undefined) ?? [],
@@ -66,17 +68,18 @@ function toSessionState(
     aiActivity: (values[STORAGE_KEYS.aiActivity] as AiActivity[] | undefined) ?? [],
     bridgeStatus: (values[STORAGE_KEYS.bridgeStatus] as BridgeStatus | null | undefined) ?? null,
     sharedNotes: (values[STORAGE_KEYS.sharedNotes] as SharedNote[] | undefined) ?? [],
-    pinAcks: (values[STORAGE_KEYS.pinAcks] as Record<string, PinAckInfo> | undefined) ?? {},
+    pins: (values[STORAGE_KEYS.pins] as PinSummary[] | undefined) ?? [],
   };
 }
 
-/** Turns raw local storage values into user preferences (bridge port and color theme). */
-function toLocalPrefs(values: Record<string, unknown>): Pick<ExtensionState, "port" | "theme"> {
+/** Turns raw local storage values into user preferences (bridge port, color theme, and AIs switched off for tasks). */
+function toLocalPrefs(values: Record<string, unknown>): Pick<ExtensionState, "port" | "theme" | "pausedAgents"> {
   const rawPort = values[LOCAL_STORAGE_KEYS.port];
   const port = typeof rawPort === "number" && Number.isInteger(rawPort) ? rawPort : DEFAULT_BRIDGE_PORT;
   const rawTheme = values[LOCAL_STORAGE_KEYS.theme];
   const theme: ThemePreference = rawTheme === "dark" || rawTheme === "light" ? rawTheme : "system";
-  return { port, theme };
+  const pausedAgents = (values[LOCAL_STORAGE_KEYS.pausedAgents] as string[] | undefined) ?? [];
+  return { port, theme, pausedAgents };
 }
 
 /** React hook: returns live extension state, connected agents, shared notes, preferences, and active tab details. */

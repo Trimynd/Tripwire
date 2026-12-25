@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BODY_CHARS, type ChaosRule } from "@tripwire/shared";
 import { bodyToText, parseHeaderText, truncateBody } from "../src/pageHelpers";
-import { findErrorAfterCall, groupByEndpoint, withoutTab } from "../src/feedList";
+import { buildEndpointTree, findErrorAfterCall, groupByEndpoint, withoutTab } from "../src/feedList";
 import { removeRules, upsertRule } from "../src/ruleList";
 import { buildAiPrompt, filterEndpointGroups, isLocalhostUrl } from "../src/sidepanel/filterHelpers";
 import { formatProfileLabel, formatRuleTimes, hasRuleOverrides } from "../src/sidepanel/profileLabels";
@@ -61,9 +61,35 @@ describe("groupByEndpoint", () => {
       row("1", "GET", "http://x/api/balance", 200),
     ];
     const groups = groupByEndpoint(feed);
-    expect(groups.map((group) => group.key)).toEqual(["GET /api/balance", "GET /api/orders", "POST /api/balance"]);
+    expect(groups.map((group) => group.key)).toEqual(["x GET /api/balance", "x GET /api/orders", "x POST /api/balance"]);
     expect(groups[0]).toMatchObject({ count: 3, path: "/api/balance" });
     expect(groups[0]?.latest.id).toBe("5");
+  });
+  it("lists every different result of an endpoint, newest first", () => {
+    const feed = [
+      { ...row("4", "POST", "http://x/login", 402), chaosProfile: "402_PAYMENT_REQUIRED" as const },
+      row("3", "POST", "http://x/login", 401),
+      { ...row("2", "POST", "http://x/login", 402), chaosProfile: "402_PAYMENT_REQUIRED" as const },
+      { ...row("1", "POST", "http://x/login", 401), chaosProfile: "401_UNAUTHORIZED" as const },
+    ];
+    const [login] = groupByEndpoint(feed);
+    expect(login?.results.map((result) => result.callIds)).toEqual([["4", "2"], ["3"], ["1"]]);
+
+    const criteria = { query: "", mode: "errors" as const, onlyActiveTab: false, activeTabId: 1 };
+    const [onlyErrors] = filterEndpointGroups([login!], [], [], criteria);
+    expect(onlyErrors?.results.map((result) => result.latest.id)).toEqual(["3"]); // only the real 401
+  });
+  it("sorts endpoints into server and path folders", () => {
+    const feed = [
+      row("1", "POST", "http://localhost:3001/login", 200),
+      row("2", "GET", "http://localhost:3001/api/v1/orders", 200),
+      row("3", "GET", "http://localhost:3001/api/v1/balance", 200),
+      row("4", "GET", "http://localhost:3000/login", 200),
+    ];
+    const [api, site] = buildEndpointTree(groupByEndpoint(feed));
+    expect(api).toMatchObject({ name: "localhost:3001", endpoints: [{ path: "/login" }] });
+    expect(api?.folders).toMatchObject([{ name: "/api/v1", endpoints: [{ path: "/api/v1/balance" }, { path: "/api/v1/orders" }] }]);
+    expect(site).toMatchObject({ name: "localhost:3000", folders: [], endpoints: [{ path: "/login" }] });
   });
 });
 
@@ -119,7 +145,12 @@ describe("sidepanel filterHelpers and profileLabels", () => {
 
     expect(
       filterEndpointGroups(groups, rules, [], { query: "", mode: "errors", onlyActiveTab: false, activeTabId: 1 }).map((g) => g.path)
-    ).toEqual(["/api/checkout", "/api/orders"]);
+    ).toEqual(["/api/orders"]); // the simulated 402 is a test, not an error
+
+    const appBroke = [{ tabId: 1, message: "boom", timestamp: 10_400 }];
+    expect(
+      filterEndpointGroups(groups, rules, appBroke, { query: "checkout", mode: "errors", onlyActiveTab: false, activeTabId: 1 }).map((g) => g.path)
+    ).toEqual(["/api/checkout"]);
   });
 
   it("formats profile labels, rule counts, overrides, and AI prompts", () => {

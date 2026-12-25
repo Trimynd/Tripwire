@@ -67,7 +67,7 @@ export function ChevronIcon({ className = "h-3.5 w-3.5" }: IconProps) {
   );
 }
 
-/** Checkmark icon for pinned and copied states. */
+/** Checkmark icon for flagged and copied states. */
 export function CheckIcon({ className = "h-3.5 w-3.5" }: IconProps) {
   return (
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className={className}>
@@ -97,16 +97,7 @@ export function AlertIcon({ className = "h-3.5 w-3.5" }: IconProps) {
   );
 }
 
-/** Plus icon for adding a custom fault rule. */
-export function PlusIcon({ className = "h-3.5 w-3.5" }: IconProps) {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className={className}>
-      <path strokeLinecap="round" d="M10 4.5v11M4.5 10h11" />
-    </svg>
-  );
-}
-
-/** Trash icon for deleting a fault rule. */
+/** Trash icon for stopping a simulation. */
 export function TrashIcon({ className = "h-3.5 w-3.5" }: IconProps) {
   return (
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true" className={className}>

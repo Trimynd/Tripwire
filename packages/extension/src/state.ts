@@ -1,6 +1,6 @@
 import type { AiActivity, BridgeStatus, ChaosRule, SharedNote } from "@tripwire/shared";
 import { withoutTab } from "./feedList";
-import { STORAGE_KEYS, type FeedEntry, type PageErrorEntry, type PinAckInfo } from "./messages";
+import { LOCAL_STORAGE_KEYS, STORAGE_KEYS, type FeedEntry, type PageErrorEntry, type PinSummary } from "./messages";
 
 // Everything the background worker remembers lives in chrome.storage.session.
 // Why: an MV3 service worker can be shut down at any time and loses its variables.
@@ -94,6 +94,15 @@ export async function addPinnedId(requestId: string): Promise<void> {
   await chrome.storage.session.set({ [STORAGE_KEYS.pinnedIds]: [...pinnedIds, requestId] });
 }
 
+const MAX_PIN_SUMMARIES = 20;
+
+/** Remembers a pin for the pin log (newest first). Pinning the same request again replaces the old entry. */
+export async function addPinSummary(pin: PinSummary): Promise<void> {
+  const pins = await readKey<PinSummary[]>(STORAGE_KEYS.pins, []);
+  const otherPins = pins.filter((existing) => existing.requestId !== pin.requestId);
+  await chrome.storage.session.set({ [STORAGE_KEYS.pins]: [pin, ...otherPins].slice(0, MAX_PIN_SUMMARIES) });
+}
+
 /** Saves the latest connected-agents and bridge health snapshot from the MCP server. */
 export async function setBridgeStatus(status: BridgeStatus | null): Promise<void> {
   await chrome.storage.session.set({ [STORAGE_KEYS.bridgeStatus]: status });
@@ -104,12 +113,16 @@ export async function writeSharedNotes(notes: SharedNote[]): Promise<void> {
   await chrome.storage.session.set({ [STORAGE_KEYS.sharedNotes]: notes });
 }
 
-/** Records a server delivery confirmation for a pinned request so the card can show which agents received it. */
-export async function recordPinAck(requestId: string, targetAgent: string | null, deliveredTo: string[]): Promise<void> {
-  const acks = await readKey<Record<string, PinAckInfo>>(STORAGE_KEYS.pinAcks, {});
-  const updated: Record<string, PinAckInfo> = {
-    ...acks,
-    [requestId]: { targetAgent, deliveredTo, ackedAt: Date.now() },
-  };
-  await chrome.storage.session.set({ [STORAGE_KEYS.pinAcks]: updated });
+/** Returns the names of the AIs that the developer switched off for tasks. */
+export async function readPausedAgents(): Promise<string[]> {
+  const stored = await chrome.storage.local.get(LOCAL_STORAGE_KEYS.pausedAgents);
+  return (stored[LOCAL_STORAGE_KEYS.pausedAgents] as string[] | undefined) ?? [];
+}
+
+/** Switches tasks on or off for one AI. Every AI is on until it is switched off. */
+export async function setAcceptsTasks(agentName: string, acceptsTasks: boolean): Promise<void> {
+  const pausedAgents = await readPausedAgents();
+  const updated = pausedAgents.filter((name) => name !== agentName);
+  if (!acceptsTasks) updated.push(agentName);
+  await chrome.storage.local.set({ [LOCAL_STORAGE_KEYS.pausedAgents]: updated });
 }

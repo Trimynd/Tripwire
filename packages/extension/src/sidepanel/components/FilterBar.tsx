@@ -14,11 +14,11 @@ interface FilterBarProps {
 
 const FILTER_OPTIONS: { value: FeedFilterMode; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "faulted", label: "Faulted" },
+  { value: "faulted", label: "Simulated" },
   { value: "errors", label: "Errors" },
 ];
 
-/** Search input, status filter chips (All / Faulted / Errors), and tab scope toggle for the Endpoints view. */
+/** Search input, status filter chips (All / Simulated / Errors), and tab scope toggle for the Endpoints view. */
 export function FilterBar({
   query,
   mode,

@@ -9,19 +9,22 @@ import { BridgeConnection } from "./connection";
 import { LOCAL_STORAGE_KEYS, type BackgroundToContentMessage, type PageRpcCall, type PageRpcResult, type RuntimeMessage } from "./messages";
 import { redactConsoleErrors, redactNullableText, redactRequest, redactText } from "./redactor";
 import { removeRules, upsertRule } from "./ruleList";
+import { isLocalhostUrl } from "./sidepanel/filterHelpers";
 import {
   addAiActivity,
   addFeedEntry,
   addPageError,
   addPinnedId,
+  addPinSummary,
   clearAiActivity,
   clearFeed,
   readFeed,
+  readPausedAgents,
   readRules,
-  recordPinAck,
   removeTabFromFeed,
   removeTabPageErrors,
   runExclusive,
+  setAcceptsTasks,
   setBridgeStatus,
   setConnected,
   writeRules,
@@ -79,7 +82,7 @@ async function updateActionBadge(connected: boolean, ruleCount: number): Promise
 
 const connection = new BridgeConnection({
   url: bridgeUrlForPort(Number(__TRIPWIRE_PORT__)),
-  onOpen: () => void sendRulesToServer(),
+  onOpen: () => void sendStateToServer(),
   onMessage: (message) => void handleServerMessage(message),
   onStatusChange: (connected) =>
     void runExclusive(async () => {
@@ -92,10 +95,11 @@ const connection = new BridgeConnection({
     }),
 });
 
-/** Tells the MCP server which rules are active. */
-async function sendRulesToServer(): Promise<void> {
+/** Tells the MCP server which rules are active and which AIs must not get tasks. */
+async function sendStateToServer(): Promise<void> {
   const rules = await readRules();
-  connection.send({ type: "SYNC_STATE", payload: { rules } });
+  const pausedAgents = await readPausedAgents();
+  connection.send({ type: "SYNC_STATE", payload: { rules, pausedAgents } });
 }
 
 /** Sends the rules to every open localhost tab so the page patches use them. */
@@ -114,7 +118,7 @@ function changeRules(update: (rules: ChaosRule[]) => ChaosRule[]): Promise<void>
     await writeRules(updated);
     await sendRulesToTabs(updated);
     await updateActionBadge(connection.isOpen(), updated.length);
-    connection.send({ type: "SYNC_STATE", payload: { rules: updated } });
+    await sendStateToServer();
   });
 }
 
@@ -128,8 +132,8 @@ async function askPage(tabId: number, call: PageRpcCall): Promise<PageRpcResult 
   }
 }
 
-/** Pin to AI: fetch the raw request from the page, redact it, send it to the MCP server. */
-async function pinRequest(requestId: string, tabId: number, targetAgent: string | null = null): Promise<CommandResult> {
+/** Flag: fetch the raw request from the page, redact it, send it to the MCP server, which gives it to an AI. */
+async function pinRequest(requestId: string, tabId: number): Promise<CommandResult> {
   if (!connection.isOpen()) {
     return { ok: false, error: "Not connected to the MCP server. Start your AI client with tripwire-mcp." };
   }
@@ -139,13 +143,20 @@ async function pinRequest(requestId: string, tabId: number, targetAgent: string 
   }
   const rawRequest = answer.request;
   const rules = await readRules();
+  const safeRequest = redactRequest(rawRequest);
+  const pinnedAt = Date.now();
   const activeRule = rawRequest.chaosProfile ? findMatchingRule(rules, rawRequest.url) : null;
 
   connection.send({
     type: "PIN_REQUEST",
-    payload: { request: redactRequest(rawRequest), activeRule, pinnedAt: Date.now(), targetAgent },
+    payload: { request: safeRequest, activeRule, pinnedAt },
   });
-  await runExclusive(() => addPinnedId(requestId));
+  await runExclusive(async () => {
+    await addPinnedId(requestId);
+    const { method, url, status } = safeRequest;
+    const simulated = rawRequest.chaosProfile !== null;
+    await addPinSummary({ requestId, method, url, status, simulated, pinnedAt });
+  });
   return { ok: true };
 }
 
@@ -164,7 +175,7 @@ async function handleReplay(requestId: string, correlationId: string): Promise<v
   const feed = await readFeed();
   const entry = feed.find((candidate) => candidate.id === requestId);
   if (!entry) {
-    connection.send({ type: "REPLAY_RESULT", payload: failed("Unknown request id. Pin it again from the side panel.") });
+    connection.send({ type: "REPLAY_RESULT", payload: failed("Unknown request id. Flag it again from the side panel.") });
     return;
   }
   const answer = await askPage(entry.tabId, { method: "REPLAY", requestId });
@@ -197,10 +208,6 @@ async function handleServerMessage(message: ServerToExtensionMessage): Promise<v
     await runExclusive(() => addAiActivity(message.payload));
   } else if (message.type === "BRIDGE_STATUS") {
     await runExclusive(() => setBridgeStatus(message.payload));
-  } else if (message.type === "PIN_ACK") {
-    await runExclusive(() =>
-      recordPinAck(message.payload.requestId, message.payload.targetAgent, message.payload.deliveredTo)
-    );
   } else if (message.type === "SYNC_NOTES") {
     await runExclusive(() => writeSharedNotes(message.payload.notes));
   }
@@ -209,6 +216,11 @@ async function handleServerMessage(message: ServerToExtensionMessage): Promise<v
 /** Handles a message from a content script or the side panel. */
 async function handleRuntimeMessage(message: RuntimeMessage, sender: chrome.runtime.MessageSender): Promise<unknown> {
   if (message.type === "GET_RULES") return readRules();
+
+  if (message.type === "CONTENT_PAGE_STARTED") {
+    if (sender.tab?.id !== undefined) await forgetTab(sender.tab.id);
+    return { ok: true };
+  }
 
   if (message.type === "CONTENT_REQUEST_CAPTURED") {
     const tabId = sender.tab?.id;
@@ -283,7 +295,14 @@ async function handleRuntimeMessage(message: RuntimeMessage, sender: chrome.runt
     connection.send({ type: "CLEAR_SHARED_NOTES", payload: {} });
     return { ok: true };
   }
-  if (message.type === "PANEL_PIN_REQUEST") return pinRequest(message.requestId, message.tabId, message.targetAgent ?? null);
+  if (message.type === "PANEL_SET_ACCEPTS_TASKS") {
+    await runExclusive(async () => {
+      await setAcceptsTasks(message.agentName, message.acceptsTasks);
+      await sendStateToServer();
+    });
+    return { ok: true };
+  }
+  if (message.type === "PANEL_PIN_REQUEST") return pinRequest(message.requestId, message.tabId);
   return { ok: false };
 }
 
@@ -302,9 +321,11 @@ function forgetTab(tabId: number): Promise<void> {
   });
 }
 
-// A reloaded or closed tab forgets its requests, so its feed rows would be dead links. Remove them.
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "loading") void forgetTab(tabId);
+// A page that is gone forgets its requests, so its feed rows would be dead links. Remove them.
+// A new localhost page says so itself (CONTENT_PAGE_STARTED). We cannot use "loading" for that:
+// Chrome also sends it when an app changes its URL without loading a new page, for example after a login.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading" && !isLocalhostUrl(tab.url)) void forgetTab(tabId);
 });
 chrome.tabs.onRemoved.addListener((tabId) => void forgetTab(tabId));
 

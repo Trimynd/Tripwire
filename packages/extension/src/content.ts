@@ -4,6 +4,7 @@ import {
   type PageRpcCall,
   type PageRpcResult,
   type PageToContentMessage,
+  type RuntimeMessage,
 } from "./messages";
 import type { ChaosRule } from "@tripwire/shared";
 
@@ -18,6 +19,9 @@ function postToPage(body: { type: "SYNC_RULES"; payload: ChaosRule[] } | { type:
   window.postMessage({ source: PAGE_MESSAGE_SOURCE, direction: "to-page", ...body }, window.location.origin);
 }
 
+// This script runs once per page load, so this tells the background that the tab's old page is gone.
+chrome.runtime.sendMessage({ type: "CONTENT_PAGE_STARTED" }).catch(() => undefined);
+
 /** Asks the background worker for the current rules and hands them to the page. */
 async function pushRulesToPage(): Promise<void> {
   try {
@@ -25,6 +29,21 @@ async function pushRulesToPage(): Promise<void> {
     postToPage({ type: "SYNC_RULES", payload: rules ?? [] });
   } catch {
     // The extension was reloaded or the worker is not ready. Rules arrive with the next SYNC_RULES.
+  }
+}
+
+/**
+ * Reports something to the background worker. Takes the message; returns nothing.
+ * When the extension is reloaded, tabs that were already open keep this old script, but Chrome cuts it off:
+ * sendMessage then throws. We stop faking errors in that tab, because nothing can record or clear them any more.
+ */
+function reportToBackground(message: RuntimeMessage): void {
+  try {
+    chrome.runtime.sendMessage(message).catch(() => undefined);
+  } catch {
+    window.removeEventListener("message", handleWindowMessage);
+    postToPage({ type: "SYNC_RULES", payload: [] });
+    console.warn("[Tripwire] The extension was reloaded. Refresh this page to record its API calls again.");
   }
 }
 
@@ -53,9 +72,9 @@ function handleWindowMessage(event: MessageEvent): void {
   if (message.type === "READY") {
     void pushRulesToPage();
   } else if (message.type === "REQUEST_CAPTURED") {
-    chrome.runtime.sendMessage({ type: "CONTENT_REQUEST_CAPTURED", payload: message.payload }).catch(() => undefined);
+    reportToBackground({ type: "CONTENT_REQUEST_CAPTURED", payload: message.payload });
   } else if (message.type === "PAGE_ERROR") {
-    chrome.runtime.sendMessage({ type: "CONTENT_PAGE_ERROR", payload: message.payload }).catch(() => undefined);
+    reportToBackground({ type: "CONTENT_PAGE_ERROR", payload: message.payload });
   } else if (message.type === "RPC_RESULT") {
     pendingRpcCalls.get(message.callId)?.(message.result);
     pendingRpcCalls.delete(message.callId);
