@@ -37,7 +37,8 @@ export function urlMatchesPattern(url: string, pattern: string): boolean {
   if (pattern.length === 0) return false;
   if (!pattern.includes("*")) return url.includes(pattern);
   const regExp = wildcardToRegExp(pattern);
-  return regExp.test(url) || regExp.test(pathAndQuery(url));
+  const urlWithoutQuery = url.replace(/[?#].*$/, ""); // so "*/orders" also matches "/orders?page=2"
+  return regExp.test(url) || regExp.test(urlWithoutQuery) || regExp.test(pathAndQuery(url));
 }
 
 /** Returns the rule that applies to `url`. If several match, the most recently added one wins. */

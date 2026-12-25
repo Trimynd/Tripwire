@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tripwire": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/../../../packages/mcp-server/dist/index.js"]
+    }
+  }
+}

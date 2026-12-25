@@ -1,0 +1,11 @@
+{
+  "name": "tripwire",
+  "displayName": "Tripwire MCP",
+  "version": "0.1.0",
+  "description": "Interactive API chaos and replay bridge for localhost apps. Inject faults in Chrome, pin redacted failures, replay requests, and export regression tests.",
+  "suggestedPrompts": [
+    "Read the pinned request from Tripwire and fix the bug, then replay it",
+    "Inject a 402_PAYMENT_REQUIRED fault on /api/checkout and verify error handling",
+    "Export a Playwright regression test for the latest pinned request"
+  ]
+}

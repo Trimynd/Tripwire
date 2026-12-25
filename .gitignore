@@ -8,6 +8,8 @@ dist/
 .env.*
 coverage/
 
-# local-only test playground (never committed)
+# local-only test apps and playgrounds (never committed)
 sandbox/
 dist-e2e/
+demo-app/
+testing-app/

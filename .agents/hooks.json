@@ -1,0 +1,11 @@
+{
+  "tripwire-listen": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ../packages/mcp-server/dist/watch.js antigravity-client --turn-ended --json",
+        "timeout": 86400
+      }
+    ]
+  }
+}
