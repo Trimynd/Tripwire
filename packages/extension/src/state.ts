@@ -1,6 +1,6 @@
-import type { ChaosRule } from "@tripwire/shared";
+import type { AiActivity, BridgeStatus, ChaosRule, SharedNote } from "@tripwire/shared";
 import { withoutTab } from "./feedList";
-import { STORAGE_KEYS, type FeedEntry, type PageErrorEntry } from "./messages";
+import { STORAGE_KEYS, type FeedEntry, type PageErrorEntry, type PinAckInfo } from "./messages";
 
 // Everything the background worker remembers lives in chrome.storage.session.
 // Why: an MV3 service worker can be shut down at any time and loses its variables.
@@ -71,6 +71,19 @@ export async function removeTabPageErrors(tabId: number): Promise<void> {
   if (remaining.length !== errors.length) await chrome.storage.session.set({ [STORAGE_KEYS.pageErrors]: remaining });
 }
 
+const MAX_AI_ACTIVITIES = 100;
+
+/** Remembers something the AI did (newest first). Takes one activity; returns nothing. */
+export async function addAiActivity(activity: AiActivity): Promise<void> {
+  const activities = await readKey<AiActivity[]>(STORAGE_KEYS.aiActivity, []);
+  await chrome.storage.session.set({ [STORAGE_KEYS.aiActivity]: [activity, ...activities].slice(0, MAX_AI_ACTIVITIES) });
+}
+
+/** Empties the AI activity log. */
+export async function clearAiActivity(): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.aiActivity]: [] });
+}
+
 export async function setConnected(connected: boolean): Promise<void> {
   await chrome.storage.session.set({ [STORAGE_KEYS.connected]: connected });
 }
@@ -79,4 +92,24 @@ export async function addPinnedId(requestId: string): Promise<void> {
   const pinnedIds = await readKey<string[]>(STORAGE_KEYS.pinnedIds, []);
   if (pinnedIds.includes(requestId)) return;
   await chrome.storage.session.set({ [STORAGE_KEYS.pinnedIds]: [...pinnedIds, requestId] });
+}
+
+/** Saves the latest connected-agents and bridge health snapshot from the MCP server. */
+export async function setBridgeStatus(status: BridgeStatus | null): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.bridgeStatus]: status });
+}
+
+/** Replaces the side panel's copy of the shared memory notes from the bridge. */
+export async function writeSharedNotes(notes: SharedNote[]): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.sharedNotes]: notes });
+}
+
+/** Records a server delivery confirmation for a pinned request so the card can show which agents received it. */
+export async function recordPinAck(requestId: string, targetAgent: string | null, deliveredTo: string[]): Promise<void> {
+  const acks = await readKey<Record<string, PinAckInfo>>(STORAGE_KEYS.pinAcks, {});
+  const updated: Record<string, PinAckInfo> = {
+    ...acks,
+    [requestId]: { targetAgent, deliveredTo, ackedAt: Date.now() },
+  };
+  await chrome.storage.session.set({ [STORAGE_KEYS.pinAcks]: updated });
 }

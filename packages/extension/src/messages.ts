@@ -37,7 +37,12 @@ export type RuntimeMessage =
   | { type: "PANEL_SET_RULE"; rule: ChaosRule }
   | { type: "PANEL_CLEAR_RULES"; urlPattern?: string }
   | { type: "PANEL_CLEAR_FEED" }
-  | { type: "PANEL_PIN_REQUEST"; requestId: string; tabId: number };
+  | { type: "PANEL_CLEAR_ACTIVITY" }
+  | { type: "PANEL_PIN_REQUEST"; requestId: string; tabId: number; targetAgent?: string | null }
+  | { type: "PANEL_POST_NOTE"; to: string | null; topic: string; message: string }
+  | { type: "PANEL_CLEAR_NOTES" }
+  | { type: "PANEL_SET_PORT"; port: number }
+  | { type: "PANEL_RECONNECT" };
 
 // background.ts -> content.ts (chrome.tabs.sendMessage)
 export type BackgroundToContentMessage =
@@ -62,6 +67,13 @@ export interface PageErrorEntry {
   timestamp: number;
 }
 
+/** Server confirmation saved when a pinned request is stored on the bridge. */
+export interface PinAckInfo {
+  targetAgent: string | null;
+  deliveredTo: string[];
+  ackedAt: number;
+}
+
 /** Keys the background keeps in chrome.storage.session; the side panel reads them and listens for changes. */
 export const STORAGE_KEYS = {
   rules: "rules", // ChaosRule[]
@@ -69,4 +81,17 @@ export const STORAGE_KEYS = {
   connected: "connected", // boolean: WebSocket to the MCP server is open
   pinnedIds: "pinnedIds", // string[]
   pageErrors: "pageErrors", // PageErrorEntry[] (newest first, max 30)
+  aiActivity: "aiActivity", // AiActivity[] (newest first, max 100)
+  bridgeStatus: "bridgeStatus", // BridgeStatus | null
+  sharedNotes: "sharedNotes", // SharedNote[] (newest first, max 50)
+  pinAcks: "pinAcks", // Record<string, PinAckInfo>
 } as const;
+
+/** Keys stored in chrome.storage.local so user preferences survive browser restarts. */
+export const LOCAL_STORAGE_KEYS = {
+  port: "tripwirePort", // number: WebSocket port of the local MCP server
+  theme: "tripwireTheme", // "system" | "dark" | "light"
+} as const;
+
+/** Supported color themes in the side panel UI. */
+export type ThemePreference = "system" | "dark" | "light";

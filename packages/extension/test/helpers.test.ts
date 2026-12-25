@@ -3,6 +3,8 @@ import { MAX_BODY_CHARS, type ChaosRule } from "@tripwire/shared";
 import { bodyToText, parseHeaderText, truncateBody } from "../src/pageHelpers";
 import { findErrorAfterCall, groupByEndpoint, withoutTab } from "../src/feedList";
 import { removeRules, upsertRule } from "../src/ruleList";
+import { buildAiPrompt, filterEndpointGroups, isLocalhostUrl } from "../src/sidepanel/filterHelpers";
+import { formatProfileLabel, formatRuleTimes, hasRuleOverrides } from "../src/sidepanel/profileLabels";
 
 const rule = (id: string, urlPattern: string): ChaosRule => ({ id, urlPattern, profile: "500_SERVER_ERROR" });
 
@@ -74,5 +76,59 @@ describe("findErrorAfterCall", () => {
   it("ignores errors on other tabs or far from the call", () => {
     expect(findErrorAfterCall([{ tabId: 2, message: "x", timestamp: 10_400 }], call)).toBeNull();
     expect(findErrorAfterCall([{ tabId: 1, message: "x", timestamp: 20_000 }], call)).toBeNull();
+  });
+});
+
+describe("sidepanel filterHelpers and profileLabels", () => {
+  const row = (
+    id: string,
+    tabId: number,
+    method: string,
+    url: string,
+    status: number | null,
+    chaosProfile: ChaosRule["profile"] | null = null
+  ) => ({ id, tabId, method, url, status, chaosProfile, startedAt: 10_000 });
+
+  it("recognizes localhost and 127.0.0.1 URLs only", () => {
+    expect(isLocalhostUrl("http://localhost:5173/checkout")).toBe(true);
+    expect(isLocalhostUrl("https://127.0.0.1:3000/")).toBe(true);
+    expect(isLocalhostUrl("https://example.com")).toBe(false);
+    expect(isLocalhostUrl("chrome://extensions")).toBe(false);
+    expect(isLocalhostUrl(undefined)).toBe(false);
+  });
+
+  it("filters endpoints by tab, query, faulted state, and errors", () => {
+    const groups = groupByEndpoint([
+      row("1", 1, "POST", "http://localhost:5173/api/checkout", 402, "402_PAYMENT_REQUIRED"),
+      row("2", 1, "GET", "http://localhost:5173/api/profile", 200, null),
+      row("3", 2, "GET", "http://localhost:5173/api/orders", 500, null),
+    ]);
+    const rules = [rule("r1", "/api/checkout")];
+
+    expect(
+      filterEndpointGroups(groups, rules, [], { query: "", mode: "all", onlyActiveTab: true, activeTabId: 1 }).map((g) => g.path)
+    ).toEqual(["/api/checkout", "/api/profile"]);
+
+    expect(
+      filterEndpointGroups(groups, rules, [], { query: "prof", mode: "all", onlyActiveTab: false, activeTabId: 1 }).map((g) => g.path)
+    ).toEqual(["/api/profile"]);
+
+    expect(
+      filterEndpointGroups(groups, rules, [], { query: "", mode: "faulted", onlyActiveTab: false, activeTabId: 1 }).map((g) => g.path)
+    ).toEqual(["/api/checkout"]);
+
+    expect(
+      filterEndpointGroups(groups, rules, [], { query: "", mode: "errors", onlyActiveTab: false, activeTabId: 1 }).map((g) => g.path)
+    ).toEqual(["/api/checkout", "/api/orders"]);
+  });
+
+  it("formats profile labels, rule counts, overrides, and AI prompts", () => {
+    expect(formatProfileLabel("402_PAYMENT_REQUIRED")).toBe("402 Payment");
+    expect(formatRuleTimes(undefined)).toBe("Every call");
+    expect(formatRuleTimes(1)).toBe("First call only");
+    expect(formatRuleTimes(3)).toBe("First 3 calls");
+    expect(hasRuleOverrides(rule("1", "/api/a"))).toBe(false);
+    expect(hasRuleOverrides({ ...rule("1", "/api/a"), delayMs: 250 })).toBe(true);
+    expect(buildAiPrompt("POST", "/api/checkout")).toContain("POST /api/checkout");
   });
 });

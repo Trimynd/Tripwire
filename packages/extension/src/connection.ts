@@ -14,15 +14,46 @@ interface ConnectionHandlers {
 }
 
 export class BridgeConnection {
+  private url: string;
   private socket: WebSocket | null = null;
   private retryDelayMs = FIRST_RETRY_DELAY_MS;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly handlers: ConnectionHandlers) {}
+  constructor(private readonly handlers: ConnectionHandlers) {
+    this.url = handlers.url;
+  }
 
   /** Starts connecting. */
   start(): void {
+    this.connect();
+  }
+
+  /** Changes the WebSocket URL (for example when the user picks another port) and reconnects immediately. */
+  setUrl(nextUrl: string): void {
+    if (this.url === nextUrl && this.isOpen()) return;
+    this.url = nextUrl;
+    this.reconnectNow();
+  }
+
+  /** Drops any current socket or retry delay and tries to connect right now. */
+  reconnectNow(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    this.retryDelayMs = FIRST_RETRY_DELAY_MS;
+    if (this.socket) {
+      const previous = this.socket;
+      this.socket = null;
+      previous.onclose = null;
+      previous.close();
+      this.handlers.onStatusChange(false);
+    }
     this.connect();
   }
 
@@ -54,7 +85,7 @@ export class BridgeConnection {
 
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.handlers.url);
+      socket = new WebSocket(this.url);
     } catch {
       this.scheduleReconnect();
       return;

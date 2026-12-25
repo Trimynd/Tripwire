@@ -2,23 +2,31 @@
 The extension's core code: the service worker, the page-side script, the message contract, storage, and the redaction and rule helpers. The side panel UI lives in the `sidepanel/` subfolder.
 
 ## background.ts
-The service worker, the extension's coordinator: it keeps the rules, talks to the MCP server, and redacts data before it leaves the browser.
-Functions: 9
+The service worker, the extension's coordinator: it keeps the rules, talks to the MCP server (using the saved or default port), updates the toolbar badge, redacts data before it leaves the browser, and keeps the AI activity log that the side panel shows.
+Functions: 15
+- `bridgeUrlForPort(port)` → string. Builds the loopback WebSocket URL for a given port.
+- `isValidPort(port)` → boolean. Checks whether a value is an integer TCP port (1 to 65535).
+- `readConfiguredPort()` → Promise<number>. Reads the saved custom port from local storage, or returns the build default.
+- `updateActionBadge(connected, ruleCount)` → Promise<void>. Updates the toolbar badge with the active fault count or offline `!`.
 - `sendRulesToServer()` → Promise<void>. Sends the current rule list to the MCP server.
 - `sendRulesToTabs(rules)` → Promise<void>. Sends the rules to every open localhost tab.
-- `changeRules(update)` → Promise<void>. Applies an update function to the rules, saves them, then tells the tabs and the server.
+- `changeRules(update)` → Promise<void>. Applies an update function to the rules, saves them, updates the badge, and tells tabs and server.
 - `askPage(tabId, call)` → Promise<PageRpcResult or null>. Asks the page in one tab to do something; returns null if it cannot answer.
 - `pinRequest(requestId, tabId)` → Promise<CommandResult>. Fetches a raw request from the page, redacts it, and sends it to the MCP server.
 - `handleReplay(requestId, correlationId)` → Promise<void>. Runs a pinned request again in the page and sends the result back to the server.
 - `failed(error)` → ReplayResult. Nested helper inside `handleReplay`; builds a failed replay result with the given error text.
-- `handleServerMessage(message)` → Promise<void>. Handles a command from the MCP server (set rule, clear rules, replay).
-- `handleRuntimeMessage(message, sender)` → Promise<unknown>. Handles a message from a content script or the side panel and returns the answer.
+- `handleServerMessage(message)` → Promise<void>. Handles a command from the MCP server (set rule, clear rules, replay, or save an AI activity line).
+- `handleRuntimeMessage(message, sender)` → Promise<unknown>. Handles a message from a content script or the side panel (including port change, reconnect, and clearing the AI activity log).
+- `forgetTab(tabId)` → Promise<void>. Drops stored feed entries and page errors for a reloaded or closed tab.
+- `startBridge()` → Promise<void>. Loads the configured port, syncs the badge, and connects to the MCP bridge.
 
 ## connection.ts
-A WebSocket client that connects to the MCP server and reconnects by itself if the server is not running yet or restarts.
-Functions: 7
-- `BridgeConnection.constructor(handlers)` → BridgeConnection. Stores the URL and the callbacks (open, message, status change).
+A WebSocket client that connects to the MCP server, supports runtime port/URL changes and manual reconnects, and reconnects by itself if the server restarts.
+Functions: 9
+- `BridgeConnection.constructor(handlers)` → BridgeConnection. Stores the initial URL and callbacks (open, message, status change).
 - `BridgeConnection.start()` → void. Starts the first connection attempt.
+- `BridgeConnection.setUrl(nextUrl)` → void. Changes the WebSocket URL (for a new port) and reconnects immediately.
+- `BridgeConnection.reconnectNow()` → void. Drops any active socket or retry delay and connects immediately.
 - `BridgeConnection.ensureConnected()` → void. Reconnects now if the socket is down; called by a periodic alarm.
 - `BridgeConnection.isOpen()` → boolean. Returns true while the socket is open.
 - `BridgeConnection.send(message)` → boolean. Sends a message to the server; returns false if not connected.
@@ -62,7 +70,7 @@ Functions: 23
 - `install()` → void. Installs all the patches once per page and starts listening for errors.
 
 ## messages.ts
-Defines the message formats passed between the page script, the content script, the background worker and the side panel, plus the names of the storage keys.
+Defines the message formats passed between the page script, the content script, the background worker and the side panel (including the `PANEL_CLEAR_ACTIVITY` message), plus the names of the storage keys (including `aiActivity`, the AI activity log).
 Functions: 0
 Only types and constants; no functions.
 
@@ -90,13 +98,22 @@ Functions: 2
 - `removeRules(rules, urlPattern)` → ChaosRule[]. Removes the rule for one URL pattern, or every rule when no pattern is given.
 
 ## state.ts
-Reads and writes what the background worker remembers in `chrome.storage.session`, and makes sure changes run one at a time.
-Functions: 8
+Reads and writes what the background worker remembers in `chrome.storage.session`, including the AI activity log, connected agents status, shared notes, and pin ACKs, and makes sure changes run one at a time.
+Functions: 17
 - `runExclusive(task)` → Promise<T>. Runs a task only after every earlier task has finished, so storage updates do not overwrite each other.
 - `readKey(key, fallback)` → Promise<T>. Reads one key from session storage, or returns the fallback when it is empty.
 - `readRules()` → Promise<ChaosRule[]>. Reads the saved rule list.
 - `writeRules(rules)` → Promise<void>. Saves the rule list.
 - `readFeed()` → Promise<FeedEntry[]>. Reads the live request feed.
 - `addFeedEntry(entry)` → Promise<void>. Adds an entry to the front of the feed; the same id replaces the old entry; keeps at most 100.
+- `removeTabFromFeed(tabId)` → Promise<void>. Forgets the feed rows of one tab when it reloads or closes.
+- `clearFeed()` → Promise<void>. Empties the feed and the list of page errors.
+- `addPageError(entry)` → Promise<void>. Remembers an error the page threw, newest first; keeps at most 30.
+- `removeTabPageErrors(tabId)` → Promise<void>. Forgets the page errors of one tab.
+- `addAiActivity(activity)` → Promise<void>. Remembers one AI activity line at the front of the log; keeps at most 100.
+- `clearAiActivity()` → Promise<void>. Empties the AI activity log.
 - `setConnected(connected)` → Promise<void>. Saves whether the MCP server connection is open.
 - `addPinnedId(requestId)` → Promise<void>. Remembers that a request was pinned to the AI agent.
+- `setBridgeStatus(status)` → Promise<void>. Saves the live connected-agents and bridge status snapshot.
+- `writeSharedNotes(notes)` → Promise<void>. Saves the mirrored shared memory notes for the side panel.
+- `recordPinAck(requestId, targetAgent, deliveredTo)` → Promise<void>. Records server delivery confirmation for a pinned request.
