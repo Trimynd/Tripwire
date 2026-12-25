@@ -21,10 +21,20 @@ Functions: 8
 - `CallCounter.reset()` → nothing. Clears all counts.
 - `decideFault(rule, callNumber)` → FaultDecision. Works out whether to let the request pass, fake a response, or abort it.
 
+## messages.ts
+The WebSocket message formats between the Chrome extension and the MCP server (including `AI_ACTIVITY`, `BRIDGE_STATUS`, `PIN_ACK`, `SYNC_NOTES`, `POST_SHARED_NOTE`, and `CLEAR_SHARED_NOTES`), plus parsers that check incoming text before anything uses it. Named inner helpers are counted too.
+Functions: 6
+- `isChaosProfile(value)` → boolean. Checks whether a value is one of the built-in profile names.
+- `parseEnvelope(raw)` → object or null. Reads raw text into an object with a string `type` and an object `payload`; null if it is not.
+- `payloadLooksValid(type, payload)` → boolean. Checks the fields the server relies on in extension messages (pinned request, replay result, sync state).
+- `activityLooksValid(payload)` → boolean. Checks the fields of an `AI_ACTIVITY` payload that the side panel shows: text fields, kind, time and status.
+- `parseExtensionMessage(raw)` → ExtensionToServerMessage or null. Server side: turns raw text from the extension into a message, or null if it is malformed or unknown.
+- `parseServerMessage(raw)` → ServerToExtensionMessage or null. Extension side: turns raw text from the server into a message (including `AI_ACTIVITY`), or null if it is malformed or unknown.
+
 ## profiles.ts
 Table that describes exactly what each built-in fault does (status, body, delay).
 Functions: 0
 
 ## types.ts
-Data shapes shared by both sides: the list of fault profiles, ChaosRule, captured request, console error, pinned snapshot and replay result.
+Data shapes shared by both sides: the list of fault profiles, ChaosRule, captured request, console error, pinned snapshot (with optional `targetAgent`), connected agents (`ConnectedAgent`, `BridgeStatus`, `BridgeActivity`), shared memory notes (`SharedNote`), the AI activity line (`AiActivity`), and replay result.
 Functions: 0

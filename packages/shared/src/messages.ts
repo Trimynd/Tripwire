@@ -1,4 +1,13 @@
-import { CHAOS_PROFILES, type ChaosProfile, type ChaosRule, type PinnedSnapshot, type ReplayResult } from "./types.js";
+import {
+  CHAOS_PROFILES,
+  type AiActivity,
+  type BridgeStatus,
+  type ChaosProfile,
+  type ChaosRule,
+  type PinnedSnapshot,
+  type ReplayResult,
+  type SharedNote,
+} from "./types.js";
 
 // Messages sent over the WebSocket between the Chrome extension and the MCP server.
 // Every message is { type, payload }.
@@ -13,16 +22,60 @@ export type PinRequestMessage = Envelope<"PIN_REQUEST", PinnedSnapshot>;
 export type ReplayResultMessage = Envelope<"REPLAY_RESULT", ReplayResult>;
 /** The extension's full list of active rules. Sent on connect and after every change. */
 export type SyncStateMessage = Envelope<"SYNC_STATE", { rules: ChaosRule[] }>;
-export type ExtensionToServerMessage = PinRequestMessage | ReplayResultMessage | SyncStateMessage;
+/** Developer posts a note from Chrome into shared memory for connected AI agents. */
+export type PostSharedNoteMessage = Envelope<
+  "POST_SHARED_NOTE",
+  { to: string | null; topic: string; message: string; requestId?: string }
+>;
+/** Developer clears shared memory notes from Chrome. */
+export type ClearSharedNotesMessage = Envelope<"CLEAR_SHARED_NOTES", Record<string, never>>;
+export type ExtensionToServerMessage =
+  | PinRequestMessage
+  | ReplayResultMessage
+  | SyncStateMessage
+  | PostSharedNoteMessage
+  | ClearSharedNotesMessage;
 
 // Server -> extension
 export type SetChaosRuleMessage = Envelope<"SET_CHAOS_RULE", ChaosRule>;
 export type ClearChaosRulesMessage = Envelope<"CLEAR_CHAOS_RULES", { urlPattern?: string }>;
 export type ReplayRequestMessage = Envelope<"REPLAY_REQUEST", { requestId: string; correlationId: string }>;
-export type ServerToExtensionMessage = SetChaosRuleMessage | ClearChaosRulesMessage | ReplayRequestMessage;
+/** Tells the side panel what the AI agent just did. */
+export type AiActivityMessage = Envelope<"AI_ACTIVITY", AiActivity>;
+/** Live snapshot of connected AI clients, pin count, note count, and latest activity. */
+export type BridgeStatusMessage = Envelope<"BRIDGE_STATUS", BridgeStatus>;
+/** Confirmation sent back to Chrome once a pinned request is stored on the bridge. */
+export type PinAckMessage = Envelope<
+  "PIN_ACK",
+  { requestId: string; targetAgent: string | null; deliveredTo: string[] }
+>;
+/** Full list of shared memory notes pushed to the extension whenever notes change. */
+export type SyncNotesMessage = Envelope<"SYNC_NOTES", { notes: SharedNote[] }>;
+export type ServerToExtensionMessage =
+  | SetChaosRuleMessage
+  | ClearChaosRulesMessage
+  | ReplayRequestMessage
+  | AiActivityMessage
+  | BridgeStatusMessage
+  | PinAckMessage
+  | SyncNotesMessage;
 
-const EXTENSION_TO_SERVER_TYPES = ["PIN_REQUEST", "REPLAY_RESULT", "SYNC_STATE"];
-const SERVER_TO_EXTENSION_TYPES = ["SET_CHAOS_RULE", "CLEAR_CHAOS_RULES", "REPLAY_REQUEST"];
+const EXTENSION_TO_SERVER_TYPES = [
+  "PIN_REQUEST",
+  "REPLAY_RESULT",
+  "SYNC_STATE",
+  "POST_SHARED_NOTE",
+  "CLEAR_SHARED_NOTES",
+];
+const SERVER_TO_EXTENSION_TYPES = [
+  "SET_CHAOS_RULE",
+  "CLEAR_CHAOS_RULES",
+  "REPLAY_REQUEST",
+  "AI_ACTIVITY",
+  "BRIDGE_STATUS",
+  "PIN_ACK",
+  "SYNC_NOTES",
+];
 
 /** Reads raw text into an object with a string `type` and an object `payload`. Returns null if it is not one. */
 function parseEnvelope(raw: string): { type: string; payload: Record<string, unknown> } | null {
@@ -56,7 +109,22 @@ function payloadLooksValid(type: string, payload: Record<string, unknown>): bool
   if (type === "SYNC_STATE") {
     return Array.isArray(payload.rules);
   }
+  if (type === "POST_SHARED_NOTE") {
+    return typeof payload.message === "string" && typeof payload.topic === "string";
+  }
+  if (type === "CLEAR_SHARED_NOTES") {
+    return true;
+  }
   return false;
+}
+
+/** Checks the fields of an AI_ACTIVITY payload that the side panel shows. */
+function activityLooksValid(payload: Record<string, unknown>): boolean {
+  const textFields = [payload.id, payload.title, payload.detail, payload.client];
+  if (!textFields.every((field) => typeof field === "string")) return false;
+  if (payload.kind !== "tool" && payload.kind !== "note") return false;
+  if (typeof payload.at !== "number") return false;
+  return payload.status === "working" || payload.status === "done" || payload.status === "failed";
 }
 
 /** Server side: turns raw WebSocket text into a message, or null if it is malformed / unknown. */
@@ -73,5 +141,9 @@ export function parseServerMessage(raw: string): ServerToExtensionMessage | null
   if (!envelope || !SERVER_TO_EXTENSION_TYPES.includes(envelope.type)) return null;
   if (envelope.type === "SET_CHAOS_RULE" && !isChaosProfile(envelope.payload.profile)) return null;
   if (envelope.type === "REPLAY_REQUEST" && typeof envelope.payload.requestId !== "string") return null;
+  if (envelope.type === "AI_ACTIVITY" && !activityLooksValid(envelope.payload)) return null;
+  if (envelope.type === "BRIDGE_STATUS" && !Array.isArray(envelope.payload.agents)) return null;
+  if (envelope.type === "PIN_ACK" && typeof envelope.payload.requestId !== "string") return null;
+  if (envelope.type === "SYNC_NOTES" && !Array.isArray(envelope.payload.notes)) return null;
   return envelope as unknown as ServerToExtensionMessage;
 }

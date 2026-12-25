@@ -12,6 +12,9 @@ export const MAX_BODY_CHARS = 50 * 1024;
 /** The server keeps at most this many pinned snapshots (newest first). */
 export const MAX_PINNED_SNAPSHOTS = 50;
 
+/** The server keeps at most this many shared agent notes (newest first). */
+export const MAX_SHARED_NOTES = 50;
+
 /** A console error counts as "related" to a request if it happened within this many ms of it. */
 export const CONSOLE_ERROR_WINDOW_MS = 2000;
 

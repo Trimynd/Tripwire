@@ -65,6 +65,58 @@ export interface PinnedSnapshot {
   request: CapturedRequest;
   activeRule: ChaosRule | null;
   pinnedAt: number;
+  /** Optional target agent name (for example "antigravity" or "claude-code"). Null/undefined means all agents. */
+  targetAgent?: string | null;
+}
+
+/** One AI coding client currently connected to the local Tripwire bridge. */
+export interface ConnectedAgent {
+  id: string;
+  name: string;
+  version?: string;
+  role: "leader" | "peer";
+  connectedAt: number;
+}
+
+/** A short record of the most recent action taken by a connected AI agent. */
+export interface BridgeActivity {
+  agentName: string;
+  action: string;
+  timestamp: number;
+}
+
+/** Live health and multi-agent snapshot broadcast from the bridge leader to the extension. */
+export interface BridgeStatus {
+  agents: ConnectedAgent[];
+  pinnedCount: number;
+  noteCount: number;
+  lastActivity: BridgeActivity | null;
+}
+
+/** One message in the local shared memory so connected AI agents (and the developer) can coordinate. */
+export interface SharedNote {
+  id: string;
+  from: string;
+  /** Optional recipient agent name; null means broadcast to all agents. */
+  to: string | null;
+  topic: string;
+  message: string;
+  requestId?: string;
+  createdAt: number;
+}
+
+/** One line in the side panel's "AI Activity" tab: something the AI agent did, and why. */
+export interface AiActivity {
+  id: string;
+  /** "tool": Tripwire saw this tool call itself. "note": the AI's own words, which Tripwire cannot check. */
+  kind: "tool" | "note";
+  status: "working" | "done" | "failed";
+  title: string;
+  /** The result of a tool call, or the AI's reason for a note. */
+  detail: string;
+  /** Name of the AI client, for example "claude-code". */
+  client: string;
+  at: number;
 }
 
 /** What the browser reports back after re-running a pinned request. */
