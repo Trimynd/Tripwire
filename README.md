@@ -2,7 +2,7 @@
 
 **Interactive API chaos and replay bridge for AI coding agents.** Break your own localhost API on purpose (402, 401, 429, 500, timeouts, malformed JSON, flaky network), pin the failure, and let your AI agent read it, fix the code, and replay the request to prove the fix. Local-first, no telemetry, MIT.
 
-> **Status: first draft.** Every part exists and builds: shared contract, MCP server, Chrome extension and demo app. Unit tests pass, but the extension has not been tried in a real Chrome yet. See [docs/TASKS.md](docs/TASKS.md) for what is left.
+> **Status: working prototype.** The MCP server, Chrome extension and demo app work end to end, checked in a real Chromium (all 5 tools, all 7 profiles on fetch and XHR, redacted pins, replay). Not released yet: see [docs/TASKS.md](docs/TASKS.md) for the work left before 0.1.0.
 
 ## How it works
 ```
