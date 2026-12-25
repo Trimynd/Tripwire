@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ChaosRule } from "@tripwire/shared";
-import { STORAGE_KEYS, type FeedEntry, type PageErrorEntry } from "../messages";
+import { STORAGE_KEYS, type FeedEntry, type PageErrorEntry, type SweepProgress } from "../messages";
 
 // Gives the side panel live access to what the background worker keeps in chrome.storage.session.
 
@@ -10,9 +10,10 @@ export interface ExtensionState {
   connected: boolean;
   pinnedIds: string[];
   pageErrors: PageErrorEntry[];
+  sweep: SweepProgress | null;
 }
 
-const EMPTY_STATE: ExtensionState = { rules: [], feed: [], connected: false, pinnedIds: [], pageErrors: [] };
+const EMPTY_STATE: ExtensionState = { rules: [], feed: [], connected: false, pinnedIds: [], pageErrors: [], sweep: null };
 
 /** Turns raw storage values into an ExtensionState, using defaults for missing keys. */
 function toState(values: Record<string, unknown>): ExtensionState {
@@ -22,6 +23,7 @@ function toState(values: Record<string, unknown>): ExtensionState {
     connected: (values[STORAGE_KEYS.connected] as boolean | undefined) ?? false,
     pinnedIds: (values[STORAGE_KEYS.pinnedIds] as string[] | undefined) ?? [],
     pageErrors: (values[STORAGE_KEYS.pageErrors] as PageErrorEntry[] | undefined) ?? [],
+    sweep: (values[STORAGE_KEYS.sweep] as SweepProgress | null | undefined) ?? null,
   };
 }
 

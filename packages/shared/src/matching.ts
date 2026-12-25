@@ -1,3 +1,4 @@
+import { endpointPath } from "./endpoint.js";
 import { BUILT_IN_PROFILES } from "./profiles.js";
 import type { ChaosRule } from "./types.js";
 
@@ -40,11 +41,18 @@ export function urlMatchesPattern(url: string, pattern: string): boolean {
   return regExp.test(url) || regExp.test(pathAndQuery(url));
 }
 
-/** Returns the rule that applies to `url`. If several match, the most recently added one wins. */
-export function findMatchingRule(rules: readonly ChaosRule[], url: string): ChaosRule | null {
+/** Does this rule apply to a call with this URL and HTTP method? */
+function ruleMatches(rule: ChaosRule, url: string, method: string): boolean {
+  if (rule.method !== undefined && rule.method !== method) return false;
+  if (rule.match === "endpoint") return endpointPath(url) === rule.urlPattern;
+  return urlMatchesPattern(url, rule.urlPattern);
+}
+
+/** Returns the rule that applies to a call. If several match, the most recently added one wins. */
+export function findMatchingRule(rules: readonly ChaosRule[], url: string, method: string): ChaosRule | null {
   for (let index = rules.length - 1; index >= 0; index--) {
     const rule = rules[index];
-    if (rule && urlMatchesPattern(url, rule.urlPattern)) return rule;
+    if (rule && ruleMatches(rule, url, method)) return rule;
   }
   return null;
 }

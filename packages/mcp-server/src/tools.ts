@@ -6,7 +6,7 @@ import type { ExtensionBridge } from "./bridge.js";
 import { buildRegressionTest } from "./exportTest.js";
 import type { SnapshotStore } from "./store.js";
 
-// The five tools the AI agent can call.
+// The six tools the AI agent can call.
 
 interface ToolContext {
   bridge: ExtensionBridge;
@@ -24,7 +24,7 @@ function errorResult(error: unknown) {
   return { isError: true, content: [{ type: "text" as const, text: message }] };
 }
 
-/** Registers all five tools on the MCP server. */
+/** Registers all six tools on the MCP server. */
 export function registerTools(server: McpServer, context: ToolContext): void {
   const { bridge, snapshots } = context;
 
@@ -101,6 +101,27 @@ export function registerTools(server: McpServer, context: ToolContext): void {
   );
 
   server.registerTool(
+    "run_chaos_sweep",
+    {
+      description:
+        "Tests the localhost page the developer used last. For every API that page calls while loading, it fakes each fault, reloads the page and reports what the page did: blank_page, stuck_loading, app_error, hides_failure (page changed but never says something failed), tells_user (good), no_change, not_triggered. The verdict comes from comparing visible text, so confirm it in the code before fixing. Takes up to 55 seconds and reloads the page many times, so unsaved input on it is lost. APIs that need a click are not covered. If notTested is not empty, call again with pathContains.",
+      inputSchema: {
+        profiles: z.array(z.enum(CHAOS_PROFILES)).min(1).optional(),
+        pathContains: z.string().min(1).optional(),
+      },
+    },
+    async ({ profiles, pathContains }) => {
+      try {
+        const answer = await bridge.sweep({ profiles, pathContains });
+        if (!answer.report) return errorResult(answer.error ?? "The sweep failed.");
+        return textResult(JSON.stringify(answer.report, null, 2));
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
     "export_regression_test",
     {
       description: "Generates a ready-to-paste regression test (Playwright or Vitest) for a pinned request.",
@@ -114,5 +135,4 @@ export function registerTools(server: McpServer, context: ToolContext): void {
       return textResult(buildRegressionTest(snapshot, framework));
     }
   );
-
 }

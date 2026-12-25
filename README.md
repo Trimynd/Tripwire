@@ -18,6 +18,7 @@ AI agent <--stdio MCP--> tripwire-mcp <--ws://127.0.0.1:43110--> Chrome extensio
 | `get_pinned_requests({ limit? })` | Latest redacted failures the developer pinned |
 | `inject_fault({ urlPattern, profile, status?, delayMs?, body?, times? })` | Start a fault in the browser (`times`: only the first N calls) |
 | `clear_faults({ urlPattern? })` | Remove one fault or all |
+| `run_chaos_sweep({ profiles?, pathContains? })` | Fakes each fault on every API the open page calls while loading, and reports how the page reacted (reloads the page many times, up to 55 s) |
 | `replay_with_fault({ requestId })` | Re-run a pinned request now (10 s timeout) |
 | `export_regression_test({ requestId, framework })` | Playwright or Vitest test file |
 
