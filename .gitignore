@@ -11,3 +11,6 @@ coverage/
 # local-only test playground (never committed)
 sandbox/
 dist-e2e/
+
+# third-party site cloned for trying Tripwire (never committed)
+testing-app/
