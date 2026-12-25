@@ -19,9 +19,11 @@ Call these tools first:
 Render a concise status table right at the top of your reply so the developer can immediately see whether Chrome is connected, which AI clients are attached, what faults are active, and what is pinned.
 
 ## Step 2: Fix, coordinate, and verify
-- **If a failure is pinned**: diagnose and fix the app code, calling `report_progress` as you work, then call `replay_with_fault` on the `requestId` to verify no new console errors occur.
+- **If a flagged request is assigned to you** (its `task`): diagnose and fix the app code, calling `report_progress` as you work (always with its `requestId`, and with `changes` when you edited code), then call `replay_with_fault` on the `requestId` to verify no new console errors occur.
 - **If collaborating with another agent** (e.g. Claude Code + Antigravity): use `post_shared_note` (`to: "<agent>"` or omit `to` for all agents) to share findings, file ownership, or handoffs in Tripwire's local shared memory.
-- **If nothing is pinned yet**: tell the developer the bridge is ready and offer to inject a fault (`inject_fault`) or wait for them to click **Pin to AI** in Chrome.
+- **If nothing is pinned yet**: tell the developer the bridge is ready and offer to inject a fault (`inject_fault`) or wait for them to click **Flag** in Chrome.
+- **If Tripwire woke you for a flag**: call `wait_for_task` once, do that task, and end your turn. A hook listens for the next flag.
+- **If the developer asks you to listen for tasks**: call `wait_for_task`, fix what it returns, verify it, report `done` or `failed` with its `requestId`, and call `wait_for_task` again. Also call it again when it says "no task yet". Stop when the developer says so.
 - **When finished**: offer `export_regression_test` (`playwright` or `vitest`) and `clear_faults`.
 
 ## Available Profiles for `inject_fault`

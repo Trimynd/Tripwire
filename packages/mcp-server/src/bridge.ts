@@ -8,13 +8,18 @@ import {
   type BridgeStatus,
   type ChaosRule,
   type ConnectedAgent,
+  type PinnedSnapshot,
   type ReplayResult,
   type ServerToExtensionMessage,
   type SharedNote,
 } from "@tripwire/shared";
 import { log } from "./log.js";
 import { isPeerConnection, parsePeerRequest, PEER_HEADER_NAME, type PeerResponse } from "./peer.js";
-import { matchesTargetAgent, SharedNoteStore, type RuleStore, type SnapshotStore } from "./store.js";
+import { SharedNoteStore, type RuleStore, type SnapshotStore } from "./store.js";
+import { TaskBoard, type WatchAnswer } from "./tasks.js";
+
+/** After a restart, AIs get this long to reconnect before their unfinished tasks go to someone else. */
+const RECONNECT_GRACE_MS = 5_000;
 
 /** Thrown when the WebSocket port is already bound by another process. */
 export class PortInUseError extends Error {
@@ -80,11 +85,14 @@ export class ExtensionBridge {
   private peerAgents = new Map<WebSocket, ConnectedAgent>();
   private pendingReplays = new Map<string, PendingReplay>();
   private readonly notes: SharedNoteStore;
+  private readonly tasks: TaskBoard;
+  private graceTimer: NodeJS.Timeout | null = null;
   private leaderAgent: ConnectedAgent;
   private lastActivity: BridgeActivity | null = null;
 
   constructor(private readonly options: BridgeOptions) {
     this.notes = options.notes ?? new SharedNoteStore();
+    this.tasks = new TaskBoard(options.snapshots);
     this.leaderAgent = options.leaderAgent ?? {
       id: randomUUID(),
       name: "AI",
@@ -106,6 +114,10 @@ export class ExtensionBridge {
       });
       server.once("listening", () => {
         this.server = server;
+        this.graceTimer = setTimeout(() => {
+          this.graceTimer = null;
+          this.refreshTasks();
+        }, RECONNECT_GRACE_MS);
         server.on("connection", (socket, request) => {
           const isPeer = isPeerConnection(request.url, request.headers.origin, request.headers[PEER_HEADER_NAME]);
           if (isPeer) {
@@ -127,6 +139,8 @@ export class ExtensionBridge {
       pending.resolve(this.failedReplay(correlationId, "", "Server is shutting down."));
     }
     this.pendingReplays.clear();
+    if (this.graceTimer) clearTimeout(this.graceTimer);
+    this.tasks.stopAllWaiting();
     for (const peer of this.peers) {
       peer.close(1000, "Leader shutting down");
     }
@@ -144,12 +158,48 @@ export class ExtensionBridge {
   /** Updates the leader AI client's name/version (once MCP initialize finishes) and informs the extension. */
   setLeaderAgent(agent: ConnectedAgent): void {
     this.leaderAgent = { ...agent, role: "leader" };
-    this.pushStatusToExtension();
+    this.refreshTasks();
   }
 
   /** Returns every AI client currently attached to this bridge (leader first, then peers). */
   listAgents(): ConnectedAgent[] {
-    return [this.leaderAgent, ...this.peerAgents.values()];
+    const agents = [this.leaderAgent, ...this.peerAgents.values()];
+    return agents.map((agent) => ({ ...agent, availability: this.tasks.availabilityOf(agent) }));
+  }
+
+  /**
+   * Waits until `agent` gets a flagged request. Returns it, or null after `waitMs`.
+   * This is how a flag starts an AI: the AI is already waiting here for the answer.
+   */
+  waitForTask(agent: ConnectedAgent, waitMs: number): Promise<PinnedSnapshot | null> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.cancelWait(agent.id), waitMs);
+      this.tasks.startWaiting(agent, (snapshot) => {
+        clearTimeout(timer);
+        resolve(snapshot);
+      });
+      this.refreshTasks();
+    });
+  }
+
+  /** Stops waiting for a task, for example because the AI's chat was stopped. */
+  cancelWait(agentId: string): void {
+    this.tasks.stopWaiting(agentId);
+    this.refreshTasks();
+  }
+
+  /** Records that `agent` started or finished a flagged request, then hands out the next one. */
+  updateTask(requestId: string, status: "working" | "done" | "failed", agent: ConnectedAgent): void {
+    this.tasks.updateTask(requestId, status, agent);
+    this.refreshTasks();
+  }
+
+  /** Hands out waiting tasks and tells the peers and the side panel. Call after anything about tasks changes. */
+  private refreshTasks(): void {
+    const everyoneHadTimeToReconnect = this.graceTimer === null;
+    this.tasks.assignTasks([this.leaderAgent, ...this.peerAgents.values()], everyoneHadTimeToReconnect);
+    this.mirrorStateToPeers();
+    this.pushStatusToExtension();
   }
 
   /** Returns a full health snapshot: extension connection, connected agents, pin/note counts, and active rules. */
@@ -158,6 +208,7 @@ export class ExtensionBridge {
       extensionConnected: this.isConnected(),
       status: {
         agents: this.listAgents(),
+        tasks: this.tasks.summaries(),
         pinnedCount: this.options.snapshots.count(),
         noteCount: this.notes.count(),
         lastActivity: this.lastActivity,
@@ -294,25 +345,20 @@ export class ExtensionBridge {
 
   /** Accepts a secondary tripwire-mcp process so multiple AI clients can share this bridge. */
   private handlePeerConnection(socket: WebSocket): void {
-    this.peers.add(socket);
-    this.peerAgents.set(socket, {
-      id: randomUUID(),
-      name: "AI",
-      role: "peer",
-      connectedAt: Date.now(),
-    });
+    this.peers.add(socket); // it is listed as an AI once it says who it is ("hello")
     log("peer MCP client connected");
-    this.pushStatusToExtension();
     this.mirrorStateToPeers(socket);
 
     socket.on("message", (data) => {
       void this.handlePeerMessage(socket, data.toString());
     });
     socket.on("close", () => {
+      const agent = this.peerAgents.get(socket);
       this.peers.delete(socket);
       this.peerAgents.delete(socket);
+      if (agent) this.tasks.stopWaiting(agent.id);
       log("peer MCP client disconnected");
-      this.pushStatusToExtension();
+      this.refreshTasks();
     });
   }
 
@@ -331,15 +377,36 @@ export class ExtensionBridge {
       if (request.action === "hello") {
         if (request.agent) {
           this.peerAgents.set(socket, { ...request.agent, role: "peer" });
-          this.pushStatusToExtension();
+          this.refreshTasks();
         }
         sendReply({ id: request.id, ok: true, result: { service: "tripwire-mcp" } });
         return;
       }
       if (request.action === "register_agent") {
         this.peerAgents.set(socket, { ...request.agent, role: "peer" });
-        this.pushStatusToExtension();
+        this.refreshTasks();
         sendReply({ id: request.id, ok: true, result: null });
+        return;
+      }
+      if (request.action === "watch") {
+        const { id, agentName, turnEnded } = request;
+        const onAnswer = (result: WatchAnswer): void => sendReply({ id, ok: true, result });
+        this.tasks.startWatching(agentName, turnEnded, this.listAgents(), onAnswer);
+        socket.on("close", () => {
+          this.tasks.stopWatching(agentName, onAnswer);
+          this.refreshTasks();
+        });
+        this.refreshTasks();
+        return;
+      }
+      if (request.action === "wait_for_task" || request.action === "cancel_wait" || request.action === "update_task") {
+        const agent = this.peerAgents.get(socket);
+        if (!agent) throw new Error("Say hello before asking for tasks.");
+        let result: PinnedSnapshot | null = null;
+        if (request.action === "wait_for_task") result = await this.waitForTask(agent, request.waitMs);
+        if (request.action === "cancel_wait") this.cancelWait(agent.id);
+        if (request.action === "update_task") this.updateTask(request.requestId, request.status, agent);
+        sendReply({ id: request.id, ok: true, result });
         return;
       }
       if (request.action === "get_health") {
@@ -401,20 +468,13 @@ export class ExtensionBridge {
       return;
     }
     if (message.type === "PIN_REQUEST") {
-      this.options.snapshots.add(message.payload);
-      this.mirrorStateToPeers();
-      const targetAgent = message.payload.targetAgent ?? null;
-      const deliveredTo = this.listAgents()
-        .filter((agent) => matchesTargetAgent(targetAgent, agent.name))
-        .map((agent) => agent.name);
-      this.sendIfConnected({
-        type: "PIN_ACK",
-        payload: { requestId: message.payload.request.id, targetAgent, deliveredTo },
-      });
-      this.pushStatusToExtension();
-      log(`pinned ${message.payload.request.method} ${message.payload.request.url} (target: ${targetAgent ?? "all"})`);
+      this.tasks.addTask(message.payload);
+      this.refreshTasks();
+      log(`flagged ${message.payload.request.method} ${message.payload.request.url}`);
     } else if (message.type === "SYNC_STATE") {
       this.options.rules.replaceAll(message.payload.rules);
+      this.tasks.setPausedAgents(message.payload.pausedAgents);
+      this.refreshTasks();
     } else if (message.type === "POST_SHARED_NOTE") {
       this.postSharedNote({
         from: "developer",

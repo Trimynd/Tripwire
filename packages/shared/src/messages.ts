@@ -20,8 +20,8 @@ export interface Envelope<Type extends string, Payload> {
 // Extension -> server
 export type PinRequestMessage = Envelope<"PIN_REQUEST", PinnedSnapshot>;
 export type ReplayResultMessage = Envelope<"REPLAY_RESULT", ReplayResult>;
-/** The extension's full list of active rules. Sent on connect and after every change. */
-export type SyncStateMessage = Envelope<"SYNC_STATE", { rules: ChaosRule[] }>;
+/** The extension's active rules, and the names of AIs that must not get tasks. Sent on connect and after every change. */
+export type SyncStateMessage = Envelope<"SYNC_STATE", { rules: ChaosRule[]; pausedAgents: string[] }>;
 /** Developer posts a note from Chrome into shared memory for connected AI agents. */
 export type PostSharedNoteMessage = Envelope<
   "POST_SHARED_NOTE",
@@ -44,11 +44,6 @@ export type ReplayRequestMessage = Envelope<"REPLAY_REQUEST", { requestId: strin
 export type AiActivityMessage = Envelope<"AI_ACTIVITY", AiActivity>;
 /** Live snapshot of connected AI clients, pin count, note count, and latest activity. */
 export type BridgeStatusMessage = Envelope<"BRIDGE_STATUS", BridgeStatus>;
-/** Confirmation sent back to Chrome once a pinned request is stored on the bridge. */
-export type PinAckMessage = Envelope<
-  "PIN_ACK",
-  { requestId: string; targetAgent: string | null; deliveredTo: string[] }
->;
 /** Full list of shared memory notes pushed to the extension whenever notes change. */
 export type SyncNotesMessage = Envelope<"SYNC_NOTES", { notes: SharedNote[] }>;
 export type ServerToExtensionMessage =
@@ -57,7 +52,6 @@ export type ServerToExtensionMessage =
   | ReplayRequestMessage
   | AiActivityMessage
   | BridgeStatusMessage
-  | PinAckMessage
   | SyncNotesMessage;
 
 const EXTENSION_TO_SERVER_TYPES = [
@@ -73,7 +67,6 @@ const SERVER_TO_EXTENSION_TYPES = [
   "REPLAY_REQUEST",
   "AI_ACTIVITY",
   "BRIDGE_STATUS",
-  "PIN_ACK",
   "SYNC_NOTES",
 ];
 
@@ -107,7 +100,7 @@ function payloadLooksValid(type: string, payload: Record<string, unknown>): bool
     return typeof payload.correlationId === "string" && typeof payload.requestId === "string";
   }
   if (type === "SYNC_STATE") {
-    return Array.isArray(payload.rules);
+    return Array.isArray(payload.rules) && Array.isArray(payload.pausedAgents);
   }
   if (type === "POST_SHARED_NOTE") {
     return typeof payload.message === "string" && typeof payload.topic === "string";
@@ -118,12 +111,27 @@ function payloadLooksValid(type: string, payload: Record<string, unknown>): bool
   return false;
 }
 
+/** True when `value` is a CodeChange: three text fields. */
+function changeLooksValid(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const change = value as Record<string, unknown>;
+  return typeof change.file === "string" && typeof change.before === "string" && typeof change.after === "string";
+}
+
+/** True when `value` is missing, or is a list whose every item passes `check`. */
+function optionalListLooksValid(value: unknown, check: (item: unknown) => boolean): boolean {
+  if (value === undefined) return true;
+  return Array.isArray(value) && value.every(check);
+}
+
 /** Checks the fields of an AI_ACTIVITY payload that the side panel shows. */
 function activityLooksValid(payload: Record<string, unknown>): boolean {
   const textFields = [payload.id, payload.title, payload.detail, payload.client];
   if (!textFields.every((field) => typeof field === "string")) return false;
   if (payload.kind !== "tool" && payload.kind !== "note") return false;
   if (typeof payload.at !== "number") return false;
+  if (!optionalListLooksValid(payload.requestIds, (id) => typeof id === "string")) return false;
+  if (!optionalListLooksValid(payload.changes, changeLooksValid)) return false;
   return payload.status === "working" || payload.status === "done" || payload.status === "failed";
 }
 
@@ -143,7 +151,6 @@ export function parseServerMessage(raw: string): ServerToExtensionMessage | null
   if (envelope.type === "REPLAY_REQUEST" && typeof envelope.payload.requestId !== "string") return null;
   if (envelope.type === "AI_ACTIVITY" && !activityLooksValid(envelope.payload)) return null;
   if (envelope.type === "BRIDGE_STATUS" && !Array.isArray(envelope.payload.agents)) return null;
-  if (envelope.type === "PIN_ACK" && typeof envelope.payload.requestId !== "string") return null;
   if (envelope.type === "SYNC_NOTES" && !Array.isArray(envelope.payload.notes)) return null;
   return envelope as unknown as ServerToExtensionMessage;
 }

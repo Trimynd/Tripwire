@@ -31,6 +31,7 @@ async function connectAi(browserIsOpen: boolean, initialSnapshots: PinnedSnapsho
       extensionConnected: browserIsOpen,
       status: {
         agents: [{ id: "a1", name: clientName, role: "leader", connectedAt: 1 }],
+        tasks: [],
         pinnedCount: initialSnapshots.length,
         noteCount: notes.length,
         lastActivity: null,
@@ -72,6 +73,8 @@ async function connectAi(browserIsOpen: boolean, initialSnapshots: PinnedSnapsho
       notes.unshift(created);
       return created;
     },
+    waitForTask: async () => initialSnapshots[0] ?? null,
+    updateTask: async () => undefined,
     listSharedNotes: async (options) => {
       return notes.filter((n) => {
         if (options?.topic && !n.topic.includes(options.topic)) return false;
@@ -94,7 +97,7 @@ describe("AI activity log, status, and shared memory tools", () => {
     const { client, activities } = await connectAi(true);
     await client.callTool({ name: "get_pinned_requests", arguments: {} });
     expect(activities).toMatchObject([
-      { kind: "tool", status: "done", client: "test-ai", detail: "Nothing is pinned for this agent yet." },
+      { kind: "tool", status: "done", client: "test-ai", detail: "Nothing is flagged yet." },
     ]);
   });
 
@@ -110,6 +113,20 @@ describe("AI activity log, status, and shared memory tools", () => {
     const note = { message: "Editing authMachine.ts", reason: "A 500 looked like a wrong password", status: "working" };
     await client.callTool({ name: "report_progress", arguments: note });
     expect(activities).toMatchObject([{ kind: "note", status: "working", title: note.message, detail: note.reason }]);
+  });
+
+  it("links steps to their pin and passes on code changes", async () => {
+    const pin = { request: { id: "pin-1", method: "POST", url: "/login", status: 429 }, activeRule: null, pinnedAt: 1 };
+    const { client, activities } = await connectAi(true, [pin as unknown as PinnedSnapshot]);
+    const changes = [{ file: "authMachine.ts", before: "", after: "if (status === 429) {}" }];
+    await client.callTool({ name: "get_pinned_requests", arguments: {} });
+    await client.callTool({ name: "replay_with_fault", arguments: { requestId: "pin-1" } });
+    await client.callTool({
+      name: "report_progress",
+      arguments: { message: "m", reason: "r", status: "done", requestId: "pin-1", changes },
+    });
+    expect(activities.map((activity) => activity.requestIds)).toEqual([["pin-1"], ["pin-1"], ["pin-1"]]);
+    expect(activities[2]?.changes).toEqual(changes);
   });
 
   it("returns live bridge status including connected agents", async () => {
@@ -146,5 +163,9 @@ describe("AI activity log, status, and shared memory tools", () => {
 
   it("ignores a malformed activity", () => {
     expect(parseServerMessage(JSON.stringify({ type: "AI_ACTIVITY", payload: { id: "x", status: "odd" } }))).toBeNull();
+    const valid = { id: "x", kind: "note", status: "done", title: "t", detail: "d", client: "c", at: 1 };
+    expect(parseServerMessage(JSON.stringify({ type: "AI_ACTIVITY", payload: valid }))).not.toBeNull();
+    const badChange = { ...valid, changes: [{ file: "a.ts" }] };
+    expect(parseServerMessage(JSON.stringify({ type: "AI_ACTIVITY", payload: badChange }))).toBeNull();
   });
 });

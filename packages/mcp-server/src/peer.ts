@@ -28,6 +28,7 @@ export const PEER_HEADER_VALUE = "1";
 const PEER_HANDSHAKE_TIMEOUT_MS = 2_000;
 const PEER_RPC_TIMEOUT_MS = REPLAY_TIMEOUT_MS + 2_000;
 const FAILOVER_RETRY_DELAY_MS = 150;
+const WAIT_RETRY_DELAY_MS = 500;
 
 export interface ListSnapshotsOptions {
   agentName?: string;
@@ -53,6 +54,8 @@ export interface TripwireBackend {
   replay(requestId: string): Promise<ReplayResult>;
   postSharedNote(input: NewNoteInput): Promise<SharedNote>;
   listSharedNotes(options?: ListSharedNotesOptions): Promise<SharedNote[]>;
+  waitForTask(waitMs: number, signal: AbortSignal): Promise<PinnedSnapshot | null>;
+  updateTask(requestId: string, status: "working" | "done" | "failed"): Promise<void>;
 }
 
 /** The payload of a command sent from a peer MCP server to the leader (before adding its correlation id). */
@@ -65,7 +68,11 @@ export type PeerRequestBody =
   | { action: "send"; message: ServerToExtensionMessage }
   | { action: "replay"; requestId: string }
   | { action: "post_note"; note: NewNoteInput }
-  | { action: "list_notes"; limit?: number; topic?: string; recipient?: string };
+  | { action: "list_notes"; limit?: number; topic?: string; recipient?: string }
+  | { action: "wait_for_task"; waitMs: number }
+  | { action: "cancel_wait" }
+  | { action: "watch"; agentName: string; turnEnded: boolean }
+  | { action: "update_task"; requestId: string; status: "working" | "done" | "failed" };
 
 /** A command sent from a peer MCP server to the leader MCP server. */
 export type PeerRequest = PeerRequestBody & { id: string };
@@ -317,6 +324,55 @@ export class BridgeCoordinator implements TripwireBackend {
     return result as SharedNote[];
   }
 
+  /**
+   * Waits up to `waitMs` for a flagged request. Returns it, or null when none came or `signal` was aborted.
+   * If the leader restarts meanwhile, it waits again with the new leader.
+   */
+  async waitForTask(waitMs: number, signal: AbortSignal): Promise<PinnedSnapshot | null> {
+    const deadline = Date.now() + waitMs;
+    const cancel = (): void => this.cancelWait();
+    signal.addEventListener("abort", cancel);
+    try {
+      while (!signal.aborted) {
+        await this.recoverIfNeeded();
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) return null;
+        if (this.currentMode === "leader" && this.leader) {
+          return await this.leader.waitForTask(this.ownAgentRecord(), remainingMs);
+        }
+        try {
+          const result = await this.callLeader({ action: "wait_for_task", waitMs: remainingMs }, remainingMs + PEER_RPC_TIMEOUT_MS);
+          return result as PinnedSnapshot | null;
+        } catch (error) {
+          if (this.currentMode === "port-conflict" || this.stopping) throw error;
+          await new Promise((resolve) => setTimeout(resolve, WAIT_RETRY_DELAY_MS));
+        }
+      }
+      return null;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  /** Tells the leader that this AI no longer waits for a task. */
+  private cancelWait(): void {
+    if (this.currentMode === "leader") {
+      this.leader?.cancelWait(this.agentId);
+      return;
+    }
+    this.callLeader({ action: "cancel_wait" }).catch(() => undefined);
+  }
+
+  /** Records that this AI started or finished a flagged request. */
+  async updateTask(requestId: string, status: "working" | "done" | "failed"): Promise<void> {
+    await this.recoverIfNeeded();
+    if (this.currentMode === "leader" && this.leader) {
+      this.leader.updateTask(requestId, status, this.ownAgentRecord());
+      return;
+    }
+    await this.callLeader({ action: "update_task", requestId, status });
+  }
+
   /** Re-attempts leader/peer startup if a previous port conflict may have cleared up. */
   private async recoverIfNeeded(): Promise<void> {
     if (this.currentMode !== "port-conflict" || this.stopping) return;
@@ -404,7 +460,7 @@ export class BridgeCoordinator implements TripwireBackend {
   }
 
   /** Sends one RPC command to the leader, failing clearly if we are not connected as a peer. */
-  private callLeader(payload: PeerRequestBody): Promise<unknown> {
+  private callLeader(payload: PeerRequestBody, timeoutMs = PEER_RPC_TIMEOUT_MS): Promise<unknown> {
     if (this.currentMode === "port-conflict") {
       return Promise.reject(
         new Error(
@@ -419,7 +475,7 @@ export class BridgeCoordinator implements TripwireBackend {
         new Error("Reconnecting to the Tripwire bridge. Please retry the tool call in a moment.")
       );
     }
-    return this.sendRpcOnSocket(socket, payload, PEER_RPC_TIMEOUT_MS);
+    return this.sendRpcOnSocket(socket, payload, timeoutMs);
   }
 
   /** Sends a single JSON RPC message over `socket` and resolves when the matching response arrives. */

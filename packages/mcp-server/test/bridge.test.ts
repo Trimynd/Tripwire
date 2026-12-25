@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import type { PinnedSnapshot } from "@tripwire/shared";
+import type { ConnectedAgent, PinnedSnapshot } from "@tripwire/shared";
 import { ExtensionBridge, isOriginAllowed, NotConnectedError } from "../src/bridge";
 import { buildRegressionTest } from "../src/exportTest";
 import { BridgeCoordinator, isPeerConnection } from "../src/peer";
 import { RuleStore, SnapshotStore } from "../src/store";
+import { TaskBoard } from "../src/tasks";
 
 const PORT = 43999;
 const snapshot = (id: string): PinnedSnapshot => ({
@@ -62,7 +63,7 @@ describe("ExtensionBridge", () => {
   it("stores pinned snapshots and synced rules from the extension", async () => {
     const extension = await connectAs("chrome-extension://abc");
     extension.send(JSON.stringify({ type: "PIN_REQUEST", payload: snapshot("req-1") }));
-    extension.send(JSON.stringify({ type: "SYNC_STATE", payload: { rules: [snapshot("x").activeRule] } }));
+    extension.send(JSON.stringify({ type: "SYNC_STATE", payload: { rules: [snapshot("x").activeRule], pausedAgents: [] } }));
     await wait(100);
     expect(snapshots.list().map((s) => s.request.id)).toEqual(["req-1"]);
     expect(rules.list()).toHaveLength(1);
@@ -96,6 +97,113 @@ describe("ExtensionBridge", () => {
     const closeCode = await new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
     expect(closeCode).toBe(1008);
     expect(bridge.isConnected()).toBe(false);
+  });
+});
+
+describe("TaskBoard", () => {
+  const leader: ConnectedAgent = { id: "L", name: "antigravity", role: "leader", connectedAt: 1 };
+  const peer: ConnectedAgent = { id: "P", name: "claude-code", role: "peer", connectedAt: 2 };
+  let snapshots: SnapshotStore;
+  let board: TaskBoard;
+  /** Returns "status agentName" of one flagged request. */
+  const taskOf = (id: string) => {
+    const task = snapshots.findByRequestId(id)?.task;
+    return `${task?.status} ${task?.agentName}`;
+  };
+  /** Flags a request and hands out tasks. */
+  const flag = (id: string) => {
+    board.addTask(snapshot(id));
+    board.assignTasks([leader, peer], true);
+  };
+
+  beforeEach(() => {
+    snapshots = new SnapshotStore();
+    board = new TaskBoard(snapshots);
+  });
+
+  it("gives a flag to the leader, to the peer when the leader is busy, and queues the rest", () => {
+    flag("one");
+    expect(taskOf("one")).toBe("assigned antigravity");
+    board.updateTask("one", "working", leader);
+    flag("two");
+    board.updateTask("two", "working", peer);
+    flag("three");
+    expect([taskOf("two"), taskOf("three")]).toEqual(["working claude-code", "queued null"]);
+
+    board.updateTask("one", "done", leader);
+    board.assignTasks([leader, peer], true);
+    expect(taskOf("three")).toBe("assigned antigravity");
+  });
+
+  it("skips AIs that are switched off", () => {
+    board.setPausedAgents(["Antigravity"]);
+    flag("one");
+    expect(taskOf("one")).toBe("assigned claude-code");
+    board.setPausedAgents(["antigravity", "claude-code"]);
+    flag("two");
+    expect([taskOf("one"), taskOf("two")]).toEqual(["queued null", "queued null"]);
+  });
+
+  it("starts a listening AI right away, and returns its task when it disconnects", () => {
+    const received: (string | undefined)[] = [];
+    board.startWaiting(peer, (task) => received.push(task?.request.id));
+    flag("one");
+    expect(received).toEqual(["one"]);
+    expect(taskOf("one")).toBe("working claude-code");
+    board.assignTasks([leader], true);
+    expect(taskOf("one")).toBe("assigned antigravity");
+  });
+});
+
+describe("TaskBoard waking a sleeping AI", () => {
+  const leader: ConnectedAgent = { id: "L", name: "antigravity-client", role: "leader", connectedAt: 1 };
+  const peer: ConnectedAgent = { id: "P", name: "claude-code", role: "peer", connectedAt: 2 };
+
+  it("wakes an AI once per flag and keeps the flag for it", () => {
+    const snapshots = new SnapshotStore();
+    const board = new TaskBoard(snapshots);
+    const answers: string[] = [];
+    const watch = (name: string, agents = [leader, peer]) => {
+      board.startWatching(name, true, agents, (answer) => answers.push(`${name} ${answer}`));
+      board.assignTasks(agents, true);
+    };
+    watch("claude-code");
+    expect([board.availabilityOf(leader), board.availabilityOf(peer)]).toEqual(["idle", "listening"]);
+    board.addTask(snapshot("one"));
+    board.assignTasks([leader, peer], true);
+    expect(answers).toEqual(["claude-code flag"]);
+
+    // The leader starts to listen while Claude wakes up: the flag stays Claude's.
+    watch("antigravity-client");
+    let received: string | undefined;
+    board.startWaiting(peer, (task) => (received = task?.request.id));
+    board.assignTasks([leader, peer], true);
+    expect(received).toBe("one");
+
+    // Claude ends its turn without a report: it is free again, and is not woken for the old flag.
+    watch("claude-code");
+    expect(snapshots.findByRequestId("one")?.task?.status).toBe("failed");
+    watch("claude-code");
+    expect(answers).toEqual(["claude-code flag", "claude-code replaced"]);
+
+    // Its app closes: the script is told, so it can exit.
+    board.assignTasks([leader], true);
+    expect(answers.at(-1)).toBe("claude-code not-connected");
+  });
+
+  it("does not wake an AI again when it ignores a flag", () => {
+    const board = new TaskBoard(new SnapshotStore());
+    let wakeUps = 0;
+    const watch = () => {
+      board.startWatching("claude-code", true, [peer], (answer) => (wakeUps += answer === "flag" ? 1 : 0));
+      board.assignTasks([peer], true);
+    };
+    watch();
+    board.addTask(snapshot("one"));
+    board.assignTasks([peer], true);
+    watch();
+    watch();
+    expect(wakeUps).toBe(1);
   });
 });
 
@@ -172,6 +280,18 @@ describe("BridgeCoordinator (shared mode for Antigravity + Claude Code)", () => 
     });
     await wait(50);
     expect(receivedFromExtension.some((raw) => raw.includes("500_SERVER_ERROR"))).toBe(true);
+
+    // A flag starts an AI that is already waiting, also when that AI is a peer.
+    second.setClientIdentity("claude-code");
+    await wait(50);
+    const stopSignal = new AbortController().signal;
+    const waiting = second.waitForTask(5_000, stopSignal);
+    expect((await waiting)?.request.id).toBe("shared-req-1");
+    await second.updateTask("shared-req-1", "done");
+    const nextTask = second.waitForTask(5_000, stopSignal);
+    await wait(50);
+    extension.send(JSON.stringify({ type: "PIN_REQUEST", payload: snapshot("shared-req-2") }));
+    expect((await nextTask)?.request.id).toBe("shared-req-2");
 
     const replayResult = await second.replay("shared-req-1");
     expect(replayResult).toMatchObject({ ok: true, status: 402, requestId: "shared-req-1" });
