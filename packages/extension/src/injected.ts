@@ -55,6 +55,7 @@ const originalFetch = window.fetch.bind(window);
 const originalXhrOpen = XMLHttpRequest.prototype.open;
 const originalXhrSend = XMLHttpRequest.prototype.send;
 const originalXhrSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+const originalXhrAbort = XMLHttpRequest.prototype.abort;
 
 // ---------- talking to content.ts ----------
 
@@ -90,6 +91,35 @@ function runWhenRulesReady(task: () => void): void {
 /** Waits for `milliseconds`. Used to fake slow responses. */
 function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/**
+ * Like sleep, but stops early if the page cancels the request with an AbortController.
+ * A real fetch rejects with an "AbortError" in that case, so we reject with the same error.
+ * In: how long to wait and the request's signal (may be missing). Out: a Promise that resolves or rejects.
+ */
+function waitUnlessAborted(milliseconds: number, signal: AbortSignal | null | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, milliseconds);
+    function onAbort(): void {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** The error a cancelled fetch rejects with: the signal's own reason, or a standard AbortError. */
+function abortReason(signal: AbortSignal | null | undefined): unknown {
+  if (signal?.reason !== undefined) return signal.reason;
+  return new DOMException("The operation was aborted.", "AbortError");
 }
 
 // ---------- recording ----------
@@ -217,10 +247,12 @@ async function chaosFetch(input: RequestInfo | URL, init?: RequestInit): Promise
   const { rule, decision } = chooseFault(details.url);
   const record = createRecord(details, startedAt, profileFor(rule, decision));
   const replayInit: ReplayInit = { method: details.method, headers: details.headers, body: details.body };
+  // The page can cancel a fetch with an AbortController. Faked delays must respect that too.
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
 
   try {
     if (decision.action === "respond") {
-      await sleep(decision.delayMs);
+      await waitUnlessAborted(decision.delayMs, signal);
       const bodyAllowed = ![204, 205, 304].includes(decision.status);
       const response = new Response(bodyAllowed ? decision.body : null, { status: decision.status, headers: decision.headers });
       fillFromResponse(record, response);
@@ -230,7 +262,7 @@ async function chaosFetch(input: RequestInfo | URL, init?: RequestInit): Promise
     }
 
     if (decision.action === "abort") {
-      await sleep(decision.delayMs);
+      await waitUnlessAborted(decision.delayMs, signal);
       record.networkError = "Failed to fetch (Tripwire simulated a network timeout)";
       record.durationMs = Date.now() - startedAt;
       finishRecord(record, replayInit);
@@ -259,6 +291,14 @@ interface XhrState {
   headers: Record<string, string>;
 }
 const xhrStates = new WeakMap<XMLHttpRequest, XhrState>();
+
+/** A faked XHR answer that is still waiting for its delay. Kept so xhr.abort() can cancel it. */
+interface PendingFakeXhr {
+  timer: ReturnType<typeof setTimeout>;
+  record: CapturedRequest;
+  replayInit: ReplayInit;
+}
+const pendingFakeXhrs = new WeakMap<XMLHttpRequest, PendingFakeXhr>();
 
 /** Overrides read-only XHR fields on one instance (readyState, status, ...). */
 function defineXhrValue(xhr: XMLHttpRequest, name: string, value: unknown): void {
@@ -337,6 +377,28 @@ function patchedSend(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyI
   runWhenRulesReady(() => sendWithFaults(xhr, state, body));
 }
 
+/**
+ * Replacement for XMLHttpRequest.prototype.abort.
+ * A faked request was never really sent, so the browser's own abort() would do nothing visible
+ * and our delayed fake answer would still arrive. So we cancel it and fire the events a real abort fires.
+ */
+function patchedAbort(this: XMLHttpRequest): void {
+  const pending = pendingFakeXhrs.get(this);
+  if (!pending) {
+    Reflect.apply(originalXhrAbort, this, []);
+    return;
+  }
+  clearTimeout(pending.timer);
+  pendingFakeXhrs.delete(this);
+  pending.record.networkError = "Aborted by the page";
+  pending.record.durationMs = Date.now() - pending.record.startedAt;
+  defineXhrValue(this, "readyState", 4);
+  defineXhrValue(this, "status", 0);
+  fireXhrEvents(this, ["readystatechange", "abort", "loadend"]);
+  defineXhrValue(this, "readyState", 0); // a real XHR is UNSENT again after abort()
+  finishRecord(pending.record, pending.replayInit);
+}
+
 /** Fakes the XHR response or records the real one. */
 function sendWithFaults(xhr: XMLHttpRequest, state: XhrState, body?: Document | XMLHttpRequestBodyInit | null): void {
   const details: CallDetails = { url: state.url, method: state.method, headers: state.headers, body: bodyToText(body) };
@@ -346,7 +408,8 @@ function sendWithFaults(xhr: XMLHttpRequest, state: XhrState, body?: Document | 
   const replayInit: ReplayInit = { method: details.method, headers: details.headers, body: details.body };
 
   if (decision.action === "respond") {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      pendingFakeXhrs.delete(xhr);
       record.status = decision.status;
       record.responseHeaders = Object.fromEntries(Object.entries(decision.headers).map(([n, v]) => [n.toLowerCase(), v]));
       record.responseBody = truncateBody(decision.body);
@@ -354,16 +417,19 @@ function sendWithFaults(xhr: XMLHttpRequest, state: XhrState, body?: Document | 
       simulateXhrResponse(xhr, decision.status, decision.headers, decision.body);
       finishRecord(record, replayInit);
     }, decision.delayMs);
+    pendingFakeXhrs.set(xhr, { timer, record, replayInit });
     return;
   }
 
   if (decision.action === "abort") {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      pendingFakeXhrs.delete(xhr);
       record.networkError = "Network error (Tripwire simulated a timeout)";
       record.durationMs = Date.now() - startedAt;
       simulateXhrNetworkError(xhr);
       finishRecord(record, replayInit);
     }, decision.delayMs);
+    pendingFakeXhrs.set(xhr, { timer, record, replayInit });
     return;
   }
 
@@ -468,6 +534,7 @@ function install(): void {
   XMLHttpRequest.prototype.open = patchedOpen as unknown as typeof XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.send = patchedSend;
   XMLHttpRequest.prototype.setRequestHeader = patchedSetRequestHeader;
+  XMLHttpRequest.prototype.abort = patchedAbort;
 
   window.addEventListener("error", (event) => {
     recordConsoleError({
